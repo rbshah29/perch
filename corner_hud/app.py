@@ -1,0 +1,622 @@
+"""Native GTK3 + WebKit2GTK transparent always-on-top HUD window."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Optional
+
+# Must be set BEFORE importing GTK so XWayland gives always-on-top, rounded
+# transparency, and edge snapping out of the box on Ubuntu GNOME Wayland.
+if os.environ.get("CORNER_HUD_WAYLAND", "0") != "1":
+    os.environ.setdefault("GDK_BACKEND", "x11")
+os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+
+import cairo  # type: ignore  # noqa: E402
+import gi  # type: ignore  # noqa: E402
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+try:
+    gi.require_version("WebKit2", "4.1")
+except ValueError:
+    gi.require_version("WebKit2", "4.0")
+
+from gi.repository import Gdk, GLib, Gtk, WebKit2  # type: ignore  # noqa: E402
+
+from . import apps, claude, devstatus, ipc, media, shortcuts, toggles  # noqa: E402
+from .watchers import (  # noqa: E402
+    Debouncer,
+    DockerWatcher,
+    MprisWatcher,
+    PipeWireWatcher,
+    PulseWatcher,
+)
+from .notifications import NotificationMonitor  # noqa: E402
+from .system import SystemMonitor, detect_running_apps  # noqa: E402
+
+
+# Initial/minimum size ensures nothing is ever clipped; vertical resize is open up to screen height
+MIN_W = 344
+MIN_H = 244
+MAX_W = 396
+DEFAULT_MAX_H = 1200
+PILL_H = 48
+SNAP_MARGIN = 14
+CORNER_MAGNET = 48
+
+# Page indexes (must match PAGES in ui/app.js)
+MEDIA_PAGE = 3
+DEV_PAGE = 4
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+class CornerHudWindow(Gtk.Window):
+    def __init__(self) -> None:
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.set_title("Corner HUD")
+        self.set_wmclass("corner-hud", "Corner HUD")
+        self.set_decorated(False)
+        self.set_resizable(True)
+        self.set_keep_above(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_accept_focus(True)
+        self.stick()
+
+        # Enable RGBA transparency for rounded corners + outer green glow
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None and screen.is_composited():
+            self.set_visual(visual)
+        self.set_app_paintable(True)
+        self.connect("draw", self._on_draw_clear)
+
+        self._sys = SystemMonitor()
+        self._is_pill = False
+        self._expanded_w = MIN_W
+        self._expanded_h = MIN_H
+        self._cur_w = MIN_W
+        self._cur_h = MIN_H
+        self._dock = {"edge": "right", "xRatio": 1.0, "yRatio": 0.0}
+        self._programmatic_move = True
+        self._snap_timer_id: Optional[int] = None
+        self._last_pos: Optional[tuple[int, int]] = None
+
+        self._apply_expanded_geometry_hints()
+        self.set_default_size(MIN_W, MIN_H)
+        self.resize(MIN_W, MIN_H)
+
+        # Persistent WebKit storage (keeps localStorage dock/size/ghost/profile settings)
+        data_dir = Path.home() / ".local/share/corner-hud/webdata"
+        cache_dir = Path.home() / ".cache/corner-hud/webcache"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        data_mgr = WebKit2.WebsiteDataManager(
+            base_data_directory=str(data_dir),
+            base_cache_directory=str(cache_dir),
+        )
+        web_ctx = WebKit2.WebContext.new_with_website_data_manager(data_mgr)
+
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("hud")
+        ucm.connect("script-message-received::hud", self._on_js_message)
+
+        try:
+            self.webview = WebKit2.WebView(
+                web_context=web_ctx, user_content_manager=ucm
+            )
+        except TypeError:
+            self.webview = WebKit2.WebView.new_with_user_content_manager(ucm)
+
+        self.webview.set_background_color(Gdk.RGBA(0.0, 0.0, 0.0, 0.0))
+        settings = self.webview.get_settings()
+        settings.set_allow_file_access_from_file_urls(True)
+        settings.set_allow_universal_access_from_file_urls(True)
+        settings.set_enable_write_console_messages_to_stdout(False)
+        self.webview.connect("context-menu", lambda *_args: True)
+
+        self.add(self.webview)
+        self.connect("configure-event", self._on_configure)
+        self.connect("destroy", self._on_destroy)
+
+        ui_index = Path(__file__).resolve().parent / "ui" / "index.html"
+        self.webview.load_uri(ui_index.as_uri())
+
+        # Start background D-Bus notification & local socket IPC listeners
+        self._notif_monitor = NotificationMonitor(self._on_dbus_notification)
+        self._notif_monitor.start()
+
+        self._ipc_server = ipc.ControlServer(self._on_ipc_command)
+        self._ipc_server.start()
+
+        # Event-driven refresh instead of polling. Watchers run only while their page is on
+        # screen; each change invalidates a cache and pushes a fresh snapshot to the UI.
+        self._view = {"page": 0, "pill": False}
+        self._media_push = Debouncer(0.25, self._push_media)
+        self._dev_push = Debouncer(0.4, self._push_dev)
+        audio_cls = PulseWatcher if PulseWatcher(lambda: None).available else PipeWireWatcher
+        self._audio_watch = audio_cls(self._on_media_change)
+        self._mpris_watch = MprisWatcher(self._on_media_change)
+        self._docker_watch = DockerWatcher(self._on_docker_change)
+
+        # Ask GNOME Wayland bridge (if enabled) to pin HUD above all windows
+        GLib.timeout_add(650, self._pin_wayland_once)
+
+    def _max_allowed_height(self) -> int:
+        wa = self._current_workarea()
+        return max(MIN_H + 200, min(DEFAULT_MAX_H, wa.height - 2 * SNAP_MARGIN))
+
+    def _apply_expanded_geometry_hints(self) -> None:
+        geom = Gdk.Geometry()
+        geom.min_width = MIN_W
+        geom.min_height = MIN_H
+        geom.max_width = MAX_W
+        geom.max_height = self._max_allowed_height()
+        self.set_geometry_hints(
+            None,
+            geom,
+            Gdk.WindowHints.MIN_SIZE | Gdk.WindowHints.MAX_SIZE,
+        )
+
+    def _apply_pill_geometry_hints(self, width: int) -> None:
+        geom = Gdk.Geometry()
+        geom.min_width = width
+        geom.max_width = width
+        geom.min_height = PILL_H
+        geom.max_height = PILL_H
+        self.set_geometry_hints(
+            None,
+            geom,
+            Gdk.WindowHints.MIN_SIZE | Gdk.WindowHints.MAX_SIZE,
+        )
+
+    def _pin_wayland_once(self) -> bool:
+        threading.Thread(target=apps.pin_window_via_gnome_bridge, daemon=True).start()
+        return False
+
+    def _on_draw_clear(self, _widget: Gtk.Widget, cr: cairo.Context) -> bool:
+        cr.save()
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.0)
+        cr.paint()
+        cr.restore()
+        return False
+
+    def _eval_js(self, script: str) -> None:
+        def _run() -> bool:
+            try:
+                self.webview.run_javascript(script, None, None, None)
+            except Exception:
+                if hasattr(self.webview, "evaluate_javascript"):
+                    try:
+                        self.webview.evaluate_javascript(script, -1, None, None, None, None)
+                    except Exception:
+                        pass
+            return False
+
+        GLib.idle_add(_run)
+
+    def _emit_event(self, event_name: str, payload: Any) -> None:
+        encoded_name = json.dumps(event_name)
+        encoded_payload = json.dumps(payload)
+        self._eval_js(
+            f"window.__hudEmit && window.__hudEmit({encoded_name}, {encoded_payload});"
+        )
+
+    def _reply_js(self, req_id: int, ok: bool, data: Any) -> None:
+        encoded = json.dumps(data)
+        self._eval_js(
+            f"window.__hudResolve && window.__hudResolve({req_id}, {'true' if ok else 'false'}, {encoded});"
+        )
+
+    # ---------- Change watchers ----------
+
+    def _set_view(self, page: int, pill: bool) -> None:
+        self._view = {"page": page, "pill": pill}
+        media_on = not pill and page == MEDIA_PAGE
+        dev_on = not pill and page == DEV_PAGE
+        if media_on:
+            self._audio_watch.start()
+            self._mpris_watch.start()
+        else:
+            self._audio_watch.stop()
+            self._mpris_watch.stop()
+            self._media_push.cancel()
+            media.invalidate_cache()
+        if dev_on:
+            self._docker_watch.start()
+        else:
+            self._docker_watch.stop()
+            self._dev_push.cancel()
+            devstatus.invalidate_docker_cache()
+
+    def _media_watched(self) -> bool:
+        return self._audio_watch.alive and self._mpris_watch.alive
+
+    def _on_media_change(self) -> None:
+        media.invalidate_cache()
+        self._media_push()
+
+    def _on_docker_change(self) -> None:
+        devstatus.invalidate_docker_cache()
+        self._dev_push()
+
+    def _push_media(self) -> None:
+        if self._view["page"] == MEDIA_PAGE and not self._view["pill"]:
+            self._emit_event("hud:media", media.get_media_and_audio())
+
+    def _push_dev(self) -> None:
+        if self._view["page"] == DEV_PAGE and not self._view["pill"]:
+            self._emit_event(
+                "hud:dev", devstatus.get_dev_status(trust_docker_cache=self._docker_watch.alive)
+            )
+
+    def _on_dbus_notification(self, event: dict) -> None:
+        self._emit_event("hud:notification", event)
+
+    def _on_ipc_command(self, cmd: str) -> None:
+        if cmd == "quit":
+            GLib.idle_add(self.destroy)
+            return
+        self._emit_event("hud:control", cmd)
+
+    # ---------- Window Sizing & Edge/Corner Magnetic Docking ----------
+
+    def _current_workarea(self) -> Gdk.Rectangle:
+        display = self.get_display()
+        gdk_win = self.get_window()
+        monitor = (
+            display.get_monitor_at_window(gdk_win)
+            if gdk_win is not None
+            else display.get_primary_monitor()
+        )
+        if monitor is None and display.get_n_monitors() > 0:
+            monitor = display.get_monitor(0)
+        if monitor is not None:
+            return monitor.get_workarea()
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = 0, 32, 1920, 1048
+        return rect
+
+    def _apply_dock(self, edge: str, x_ratio: float, y_ratio: float) -> dict:
+        self._dock = {
+            "edge": edge if edge in ("top", "right", "bottom", "left") else "right",
+            "xRatio": _clamp(float(x_ratio), 0.0, 1.0),
+            "yRatio": _clamp(float(y_ratio), 0.0, 1.0),
+        }
+        self._programmatic_move = True
+
+        # 1. Native GNOME Wayland bridge if active
+        moved_by_bridge = apps.dock_window_via_gnome_bridge(
+            self._dock["edge"], self._dock["xRatio"], self._dock["yRatio"], SNAP_MARGIN
+        )
+
+        # 2. Direct GTK3 positioning (respects monitor workarea / Ubuntu dock & top bar)
+        if not moved_by_bridge:
+            wa = self._current_workarea()
+            min_x = wa.x + SNAP_MARGIN
+            max_x = max(min_x, wa.x + wa.width - self._cur_w - SNAP_MARGIN)
+            min_y = wa.y + SNAP_MARGIN
+            max_y = max(min_y, wa.y + wa.height - self._cur_h - SNAP_MARGIN)
+
+            x = min_x + (max_x - min_x) * self._dock["xRatio"]
+            y = min_y + (max_y - min_y) * self._dock["yRatio"]
+
+            if self._dock["edge"] == "left":
+                x = min_x
+            elif self._dock["edge"] == "right":
+                x = max_x
+            elif self._dock["edge"] == "top":
+                y = min_y
+            elif self._dock["edge"] == "bottom":
+                y = max_y
+
+            self.move(int(round(x)), int(round(y)))
+            self._last_pos = (int(round(x)), int(round(y)))
+
+        self.set_keep_above(True)
+        self.stick()
+
+        def _clear_flag() -> bool:
+            self._programmatic_move = False
+            return False
+
+        GLib.timeout_add(360, _clear_flag)
+        return self._dock
+
+    def _snap_to_nearest_edge_or_corner(self) -> bool:
+        self._snap_timer_id = None
+        if self._programmatic_move:
+            return False
+
+        px, py = self.get_position()
+        wa = self._current_workarea()
+        min_x = wa.x + SNAP_MARGIN
+        max_x = max(min_x, wa.x + wa.width - self._cur_w - SNAP_MARGIN)
+        min_y = wa.y + SNAP_MARGIN
+        max_y = max(min_y, wa.y + wa.height - self._cur_h - SNAP_MARGIN)
+
+        d_left = abs(px - min_x)
+        d_right = abs(px - max_x)
+        d_top = abs(py - min_y)
+        d_bottom = abs(py - max_y)
+        min_dist = min(d_left, d_right, d_top, d_bottom)
+
+        target_x = _clamp(px, min_x, max_x)
+        target_y = _clamp(py, min_y, max_y)
+
+        if min_dist == d_left:
+            edge = "left"
+            target_x = min_x
+            if d_top <= CORNER_MAGNET:
+                target_y = min_y
+            elif d_bottom <= CORNER_MAGNET:
+                target_y = max_y
+        elif min_dist == d_right:
+            edge = "right"
+            target_x = max_x
+            if d_top <= CORNER_MAGNET:
+                target_y = min_y
+            elif d_bottom <= CORNER_MAGNET:
+                target_y = max_y
+        elif min_dist == d_top:
+            edge = "top"
+            target_y = min_y
+            if d_left <= CORNER_MAGNET:
+                target_x = min_x
+            elif d_right <= CORNER_MAGNET:
+                target_x = max_x
+        else:
+            edge = "bottom"
+            target_y = max_y
+            if d_left <= CORNER_MAGNET:
+                target_x = min_x
+            elif d_right <= CORNER_MAGNET:
+                target_x = max_x
+
+        span_x = max(1, max_x - min_x)
+        span_y = max(1, max_y - min_y)
+        x_ratio = (target_x - min_x) / span_x
+        y_ratio = (target_y - min_y) / span_y
+
+        dock = self._apply_dock(edge, x_ratio, y_ratio)
+        self._emit_event("hud:dock-changed", dock)
+        return False
+
+    def _on_configure(self, _widget: Gtk.Widget, event: Gdk.EventConfigure) -> bool:
+        pos = (event.x, event.y)
+        size_changed = (event.width != self._cur_w) or (event.height != self._cur_h)
+
+        if size_changed and not self._is_pill:
+            clamped_w = int(_clamp(event.width, MIN_W, MAX_W))
+            clamped_h = int(_clamp(event.height, MIN_H, self._max_allowed_height()))
+            self._cur_w = clamped_w
+            self._cur_h = clamped_h
+            self._expanded_w = clamped_w
+            self._expanded_h = clamped_h
+            self._emit_event("hud:size-changed", {"width": clamped_w, "height": clamped_h})
+
+        if self._programmatic_move:
+            return False
+
+        if pos != self._last_pos or size_changed:
+            self._last_pos = pos
+            if self._snap_timer_id is not None:
+                GLib.source_remove(self._snap_timer_id)
+            self._snap_timer_id = GLib.timeout_add(280, self._snap_to_nearest_edge_or_corner)
+        return False
+
+    def _pointer_root_pos(self) -> Optional[tuple[int, int]]:
+        display = self.get_display()
+        seat = display.get_default_seat()
+        pointer = seat.get_pointer() if seat is not None else None
+        if pointer is None:
+            return None
+        _screen, rx, ry = pointer.get_position()
+        return int(rx), int(ry)
+
+    def _start_native_drag(self) -> None:
+        pos = self._pointer_root_pos()
+        if pos is not None:
+            self.begin_move_drag(1, pos[0], pos[1], Gdk.CURRENT_TIME)
+
+    def _start_native_resize(self, edge: str = "se") -> None:
+        if self._is_pill:
+            return
+        pos = self._pointer_root_pos()
+        if pos is not None:
+            gdk_edge = Gdk.WindowEdge.SOUTH if edge == "s" else Gdk.WindowEdge.SOUTH_EAST
+            self.begin_resize_drag(gdk_edge, 1, pos[0], pos[1], Gdk.CURRENT_TIME)
+
+    def _set_expanded_size(self, width: int, height: int) -> dict:
+        w = int(_clamp(width, MIN_W, MAX_W))
+        h = int(_clamp(height, MIN_H, self._max_allowed_height()))
+        self._expanded_w = w
+        self._expanded_h = h
+        if not self._is_pill:
+            self._cur_w = w
+            self._cur_h = h
+            self._programmatic_move = True
+            self._apply_expanded_geometry_hints()
+            self.resize(w, h)
+            self._apply_dock(self._dock["edge"], self._dock["xRatio"], self._dock["yRatio"])
+        return {"width": w, "height": h}
+
+    def _set_pill_size(self, is_pill: bool) -> None:
+        self._is_pill = is_pill
+        self._programmatic_move = True
+        if is_pill:
+            self._cur_w = self._expanded_w
+            self._cur_h = PILL_H
+            self._apply_pill_geometry_hints(self._cur_w)
+            self.resize(self._cur_w, PILL_H)
+        else:
+            self._cur_w = self._expanded_w
+            self._cur_h = self._expanded_h
+            self._apply_expanded_geometry_hints()
+            self.resize(self._cur_w, self._cur_h)
+        self._apply_dock(self._dock["edge"], self._dock["xRatio"], self._dock["yRatio"])
+
+    # ---------- JS -> Python RPC Dispatcher ----------
+
+    def _on_js_message(self, _ucm: WebKit2.UserContentManager, js_result: Any) -> None:
+        try:
+            js_val = js_result.get_js_value()
+            raw = js_val.to_string() if js_val is not None else ""
+            msg = json.loads(raw)
+        except Exception:
+            return
+
+        req_id = int(msg.get("id", 0))
+        cmd = str(msg.get("cmd", ""))
+        args = msg.get("args") or {}
+
+        # UI-thread GTK commands
+        if cmd == "start_drag":
+            self._start_native_drag()
+            if req_id:
+                self._reply_js(req_id, True, None)
+            return
+        if cmd == "start_resize":
+            self._start_native_resize(str(args.get("edge", "se")))
+            if req_id:
+                self._reply_js(req_id, True, None)
+            return
+        if cmd == "set_size":
+            res = self._set_expanded_size(
+                int(args.get("width", MIN_W)), int(args.get("height", MIN_H))
+            )
+            if req_id:
+                self._reply_js(req_id, True, res)
+            return
+        if cmd == "set_pill":
+            self._set_pill_size(bool(args.get("pill", False)))
+            if req_id:
+                self._reply_js(req_id, True, self._dock)
+            return
+        if cmd == "dock_window":
+            dock = self._apply_dock(
+                str(args.get("edge", "right")),
+                float(args.get("xRatio", 1.0)),
+                float(args.get("yRatio", 0.0)),
+            )
+            if req_id:
+                self._reply_js(req_id, True, dock)
+            return
+        if cmd == "set_view":
+            self._set_view(int(args.get("page", 0)), bool(args.get("pill", False)))
+            if req_id:
+                self._reply_js(req_id, True, None)
+            return
+        if cmd == "close_window":
+            self.destroy()
+            return
+        if cmd == "trigger_test_notification":
+            ev = self._notif_monitor.create_test_notification(str(args.get("appKind", "slack")))
+            self._emit_event("hud:notification", ev)
+            if req_id:
+                self._reply_js(req_id, True, None)
+            return
+
+        # Background worker thread for I/O / subprocess commands
+        threading.Thread(
+            target=self._handle_async_cmd, args=(req_id, cmd, args), daemon=True
+        ).start()
+
+    def _handle_async_cmd(self, req_id: int, cmd: str, args: dict) -> None:
+        try:
+            if cmd == "get_system_stats":
+                res: Any = self._sys.snapshot()
+            elif cmd == "get_running_apps":
+                res = detect_running_apps()
+            elif cmd == "get_shortcuts":
+                res = shortcuts.get_shortcuts_for_ui()
+            elif cmd == "get_claude_usage":
+                res = claude.scan_claude_usage(
+                    args.get("profile"), force=bool(args.get("force", False))
+                )
+            elif cmd == "focus_or_launch_app":
+                res = apps.focus_or_launch(str(args.get("appId", "")))
+            elif cmd == "check_gnome_bridge":
+                res = apps.is_gnome_bridge_active()
+            elif cmd == "install_gnome_bridge":
+                code = apps.install_gnome_bridge()
+                res = {"ok": code == 0, "active": apps.is_gnome_bridge_active()}
+            elif cmd == "get_quick_toggles":
+                res = toggles.get_quick_toggles()
+            elif cmd == "cycle_power_profile":
+                res = toggles.cycle_power_profile()
+            elif cmd == "toggle_vpn":
+                res = toggles.toggle_vpn()
+            elif cmd == "get_media_audio":
+                res = media.get_media_and_audio_cached(self._media_watched())
+            elif cmd == "media_action":
+                res = media.media_action(str(args.get("action", "")))
+            elif cmd == "toggle_mic_mute":
+                res = media.toggle_mic_mute()
+            elif cmd == "toggle_output_mute":
+                res = media.toggle_output_mute()
+            elif cmd == "adjust_volume":
+                res = media.adjust_output_volume(int(args.get("delta", 5)))
+            elif cmd == "cycle_audio_output":
+                res = media.cycle_audio_output()
+            elif cmd == "set_audio_output":
+                res = media.set_audio_output(str(args.get("name", "")))
+            elif cmd == "get_dev_status":
+                raw_ports = args.get("ports")
+                watched = [int(p) for p in raw_ports] if isinstance(raw_ports, list) else None
+                res = devstatus.get_dev_status(watched, trust_docker_cache=self._docker_watch.alive)
+            elif cmd == "open_local_port":
+                res = devstatus.open_local_port(int(args.get("port", 3000)))
+            elif cmd == "docker_action":
+                res = devstatus.docker_container_action(
+                    str(args.get("id", "")), str(args.get("action", "restart"))
+                )
+            else:
+                raise ValueError(f"Unknown command: {cmd}")
+            if req_id:
+                self._reply_js(req_id, True, res)
+        except Exception as exc:
+            if req_id:
+                self._reply_js(req_id, False, str(exc))
+
+    def _on_destroy(self, *_args: Any) -> None:
+        self._audio_watch.stop()
+        self._mpris_watch.stop()
+        self._docker_watch.stop()
+        self._media_push.cancel()
+        self._dev_push.cancel()
+        self._notif_monitor.stop()
+        self._ipc_server.stop()
+        Gtk.main_quit()
+
+
+def run_gui() -> int:
+    win = CornerHudWindow()
+
+    def _sig_quit(*_args: Any) -> bool:
+        win.destroy()
+        return False
+
+    try:
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _sig_quit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _sig_quit)
+    except Exception:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run_gui())

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Corner HUD
+GenericName=Desktop HUD
+Comment=Always-on-top Linux corner & edge HUD widget (CPU/RAM, Shortcuts, Claude CLI, Alerts)
+Exec=corner-hud
+Icon=corner-hud
+Terminal=false
+Categories=Utility;System;Monitor;
+Keywords=hud;widget;monitor;cpu;ram;shortcuts;claude;
+StartupNotify=false
+StartupWMClass=corner-hud
