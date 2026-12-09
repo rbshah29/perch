@@ -47,6 +47,7 @@ find "$LIB_DIR" -type f -exec chmod 0644 {} +
 # Stamp the full package version so `corner-hud --version` matches apt.
 sed -i "s/^__version__ = \".*\"$/__version__ = \"$VERSION\"/" "$LIB_DIR/corner_hud/__init__.py"
 echo "$REVISION" > "$LIB_DIR/corner_hud/BUILD"
+chmod 0644 "$LIB_DIR/corner_hud/BUILD"
 
 # Launcher (it finds /usr/lib/corner-hud on its own)
 install -m 0755 "$ROOT_DIR/corner-hud" "$BUILD_ROOT/usr/bin/corner-hud"
