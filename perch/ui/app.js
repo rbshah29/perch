@@ -106,7 +106,6 @@
   const root = document.getElementById("app");
   let dimTimer = null;
   let alertGlowTimer = null;
-  let lastWheelSwitchMs = 0;
   let dragOrigin = null;
   let resizeOrigin = null;
 
@@ -312,19 +311,127 @@
     }
   }
 
-  function goToPage(idx) {
+  // dir: 1 = next, -1 = previous, 0 = jump (no slide).
+  function goToPage(idx, dir = 0) {
     const vis = visiblePages();
-    state.pageId = vis[((idx % vis.length) + vis.length) % vis.length];
+    const next = vis[((idx % vis.length) + vis.length) % vis.length];
+    if (next === state.pageId && dir === 0) return;
+    state.pageId = next;
     if (state.pageId === "alerts") state.unreadAlerts = false;
     markActivity();
     render();
     const bodyEl = document.getElementById("hud-body");
-    if (bodyEl) bodyEl.scrollTop = 0;
+    if (bodyEl) {
+      bodyEl.scrollTop = 0;
+      resetBodyOffset(bodyEl);
+      if (dir) {
+        bodyEl.classList.remove("slide-next", "slide-prev");
+        void bodyEl.offsetWidth; // restart the animation
+        bodyEl.classList.add(dir > 0 ? "slide-next" : "slide-prev");
+      }
+    }
     refreshForPage();
   }
 
   function switchPage(delta) {
-    goToPage(pageIndex() + delta);
+    goToPage(pageIndex() + delta, delta);
+  }
+
+  // ---------- Swipe / wheel paging ----------
+  // A gesture is one burst of wheel events (touchpad momentum included) with no gap over IDLE_MS.
+  // Each gesture locks to one axis from its first few pixels, so a slightly diagonal vertical
+  // scroll never flips pages. A horizontal gesture moves the page under the finger and commits
+  // once it travels COMMIT_PX, at most one page per gesture; short swipes spring back.
+  // Mouse-wheel notches over the footer step one page each, with a short cooldown.
+  // Elements that scroll sideways on their own (e.g. the Alerts filter row) keep their scroll.
+
+  const SWIPE = { axisPx: 8, commitPx: 90, idleMs: 200, notchCooldownMs: 260, maxDrag: 48 };
+  let gesture = null;
+  let lastNotchMs = 0;
+
+  function resetBodyOffset(bodyEl, animate = false) {
+    bodyEl.classList.toggle("is-springing", animate);
+    bodyEl.style.transform = "";
+    bodyEl.style.opacity = "";
+  }
+
+  function dragBody(dx) {
+    const bodyEl = document.getElementById("hud-body");
+    if (!bodyEl) return;
+    // Rubber band: follows the finger at first, then resists.
+    const pull = -Math.sign(dx) * SWIPE.maxDrag * (1 - Math.exp(-Math.abs(dx) / (SWIPE.commitPx * 1.4)));
+    bodyEl.classList.remove("is-springing");
+    bodyEl.style.transform = `translateX(${pull.toFixed(1)}px)`;
+    bodyEl.style.opacity = String(1 - Math.min(0.35, Math.abs(pull) / 140));
+  }
+
+  function canScrollSideways(el, dir) {
+    for (let n = el; n && n !== root && n.nodeType === 1; n = n.parentElement) {
+      if (n.scrollWidth <= n.clientWidth + 1) continue;
+      const ox = getComputedStyle(n).overflowX;
+      if (ox !== "auto" && ox !== "scroll") continue;
+      const room = dir > 0 ? n.scrollWidth - n.clientWidth - n.scrollLeft : n.scrollLeft;
+      if (room > 1) return true;
+    }
+    return false;
+  }
+
+  function endGesture() {
+    if (gesture && !gesture.committed && gesture.axis === "x") {
+      const bodyEl = document.getElementById("hud-body");
+      if (bodyEl) resetBodyOffset(bodyEl, true);
+    }
+    gesture = null;
+  }
+
+  function onWheel(e) {
+    markActivity();
+    if (state.isPill) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 120 : 1;
+    let dx = e.deltaX * unit;
+    let dy = e.deltaY * unit;
+    const onFooter = Boolean(e.target.closest && e.target.closest(".hud-footer"));
+    if (onFooter) {
+      // The footer is a page strip: any direction pages, nothing there to scroll.
+      e.preventDefault();
+      if (Math.abs(dy) > Math.abs(dx)) dx = dy;
+      dy = 0;
+    }
+
+    if (!gesture) gesture = { axis: null, kind: null, dx: 0, dy: 0, committed: false, timer: null };
+    window.clearTimeout(gesture.timer);
+    gesture.timer = window.setTimeout(endGesture, SWIPE.idleMs);
+    const g = gesture;
+    g.dx += dx;
+    g.dy += dy;
+
+    if (!g.axis) {
+      if (Math.hypot(g.dx, g.dy) < SWIPE.axisPx && !onFooter) return;
+      g.axis = Math.abs(g.dx) > Math.abs(g.dy) * 1.3 ? "x" : "y";
+      if (g.axis === "x" && !onFooter && canScrollSideways(e.target, Math.sign(g.dx))) g.axis = "native";
+    }
+    if (g.axis !== "x") return; // vertical: scroll the page; "native": let that element scroll
+    e.preventDefault();
+
+    // A mouse wheel sends whole steps (WebKitGTK: about 40px, or line/page units); a touchpad
+    // sends many small, often fractional ones. A spinning wheel steps once per cooldown; touchpad
+    // momentum after a commit is ignored because it is small and the gesture is already used.
+    if (!g.kind) g.kind = e.deltaMode !== 0 || (Math.abs(dx) >= 30 && Number.isInteger(dx)) ? "wheel" : "touchpad";
+    if (g.kind === "wheel") {
+      const now = Date.now();
+      if (now - lastNotchMs >= SWIPE.notchCooldownMs) {
+        lastNotchMs = now;
+        switchPage(dx > 0 ? 1 : -1);
+      }
+      return;
+    }
+    if (g.committed) return; // rest of this swipe (and its momentum) is used up
+    if (Math.abs(g.dx) >= SWIPE.commitPx) {
+      g.committed = true;
+      switchPage(g.dx > 0 ? 1 : -1);
+      return;
+    }
+    dragBody(g.dx);
   }
 
   // ---------- Notifications & Shortcuts ----------
@@ -1396,26 +1503,7 @@
     window.addEventListener("mousedown", markActivity);
     window.addEventListener("mouseleave", scheduleDim);
 
-    window.addEventListener(
-      "wheel",
-      (e) => {
-        markActivity();
-        if (state.isPill) return;
-        const onFooter = Boolean(e.target && e.target.closest && e.target.closest(".hud-footer"));
-        const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) >= 10;
-        // Vertical scroll in the body scrolls content; the footer (or a horizontal swipe) switches pages.
-        if (!onFooter && !horizontal) return;
-
-        e.preventDefault();
-        const now = Date.now();
-        if (now - lastWheelSwitchMs < 170) return;
-        const delta = onFooter ? (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) : e.deltaX;
-        if (Math.abs(delta) < 4) return;
-        lastWheelSwitchMs = now;
-        switchPage(delta > 0 ? 1 : -1);
-      },
-      { passive: false }
-    );
+    window.addEventListener("wheel", onWheel, { passive: false });
 
     window.addEventListener("keydown", (e) => {
       markActivity();

@@ -1602,3 +1602,23 @@ html.is-tall .track-title {
   text-align: right;
 }
 
+/* ---------- Page paging (swipe / wheel, see onWheel in app.js) ---------- */
+
+.hud-body { will-change: transform; }
+
+.hud-body.is-springing {
+  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.2), opacity 220ms ease;
+}
+
+.hud-body.slide-next { animation: page-in-next 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.hud-body.slide-prev { animation: page-in-prev 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+@keyframes page-in-next {
+  from { transform: translateX(24px); opacity: 0.35; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes page-in-prev {
+  from { transform: translateX(-24px); opacity: 0.35; }
+  to { transform: none; opacity: 1; }
+}
