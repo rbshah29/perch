@@ -1,0 +1,23 @@
+Package: perch
+Version: 0.6.0+git8
+Architecture: all
+Maintainer: Rutvik <rutvik@local>
+Installed-Size: 660
+Depends: python3 (>= 3.8), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0, dbus
+Recommends: wmctrl, xdotool, pulseaudio-utils | wireplumber
+Conflicts: corner-hud
+Replaces: corner-hud
+Filename: pool/main/perch_0.6.0+git8_all.deb
+Size: 206394
+MD5sum: 103fa1ec7c5c2b8695520e1269cbbd9b
+SHA1: 9f531f7407fa9016a09906a4e9ead263f63469d5
+SHA256: f3bfdca4a4c36af990132a2c06edfb54148653121e8fc18d7eca323563176cdb
+Section: utils
+Priority: optional
+Homepage: https://github.com/rbshah29/perch
+Description: Always-on-top corner & edge HUD for Linux desktops
+ Compact multi-page GTK3 + WebKit2GTK overlay widget featuring live CPU/RAM
+ telemetry, Focus-or-Launch app shortcuts, local Claude CLI usage tracking,
+ D-Bus notification glow for Slack & Chrome, ghost mode, pill mode, and
+ magnetic edge/corner docking.
+
