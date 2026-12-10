@@ -22,6 +22,7 @@ class SystemMonitor:
         ram_used, ram_total, ram_pct, swap_used, swap_total = _read_meminfo()
         load_1m, load_5m = _read_loadavg()
         uptime_secs = _read_uptime()
+        disk_pct, disk_free, disk_total = _read_disk("/")
 
         return {
             "cpuPercent": cpu_pct,
@@ -35,6 +36,9 @@ class SystemMonitor:
             "load1m": load_1m,
             "load5m": load_5m,
             "uptimeSecs": uptime_secs,
+            "diskPercent": disk_pct,
+            "diskFreeGb": disk_free,
+            "diskTotalGb": disk_total,
         }
 
     def _sample_cpu(self) -> float:
@@ -115,6 +119,21 @@ def _read_meminfo() -> Tuple[float, float, float, float, float]:
         kb_to_gb(swap_used_kb),
         kb_to_gb(swap_total),
     )
+
+
+def _read_disk(path: str) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """Used % (as `df` reports it), free GB and size GB of the filesystem holding `path`."""
+    try:
+        st = os.statvfs(path)
+    except OSError:
+        return None, None, None
+    used = (st.f_blocks - st.f_bfree) * st.f_frsize
+    avail = st.f_bavail * st.f_frsize
+    total = st.f_blocks * st.f_frsize
+    if used + avail <= 0:
+        return None, None, None
+    gib = 1024 ** 3
+    return round(used / (used + avail) * 100.0, 1), round(avail / gib, 1), round(total / gib, 1)
 
 
 def _read_loadavg() -> Tuple[float, float]:

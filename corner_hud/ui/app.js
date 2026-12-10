@@ -432,31 +432,43 @@
       t && t.batteryPercent !== null && t.batteryPercent !== undefined
         ? ` · <span class="num">${t.batteryPercent}%</span>${t.batteryCharging ? "+" : ""}`
         : "";
-    const cpuMeta = [`${s.cpuCores} cores`, s.cpuTempC !== null ? `${Math.round(s.cpuTempC)}°C` : ""]
-      .filter(Boolean)
-      .join(" · ");
     const ramLevel = levelClass(s.ramPercent, 70, 85);
+    const hasTemp = s.cpuTempC !== null && s.cpuTempC !== undefined;
+    const tempLevel = hasTemp ? levelClass(s.cpuTempC, 80, 90) : "";
+    const cpuLevel = levelClass(s.cpuPercent, 70, 90);
+    const hasDisk = s.diskPercent !== null && s.diskPercent !== undefined;
+    const diskLevel = hasDisk ? levelClass(s.diskPercent, 80, 90) : "";
+    const loadTip =
+      `Load average (1 min): ${s.load1m.toFixed(2)}. How many processes are running or waiting for the CPU. ` +
+      `Below ${s.cpuCores} (your core count) means the CPU is keeping up.`;
+    const diskTip = hasDisk
+      ? `Disk (/): ${s.diskPercent.toFixed(0)}% used · ${s.diskFreeGb.toFixed(0)} GB free of ${s.diskTotalGb.toFixed(0)} GB`
+      : "Disk usage unavailable";
 
     return `
-      <div class="sys-top fill">
-        <div class="cpu-readout">
-          <span class="label">CPU · <span class="num">${cpuMeta}</span></span>
-          <span class="big num">${s.cpuPercent.toFixed(0)}%</span>
+      <div class="sys-feature">
+        <div class="readout" title="Memory: ${s.ramUsedGb.toFixed(1)} of ${s.ramTotalGb.toFixed(1)} GB in use">
+          <span class="label">Memory · <span class="num">${s.ramUsedGb.toFixed(1)} / ${s.ramTotalGb.toFixed(1)} GB</span></span>
+          <span class="big num ${ramLevel}">${s.ramPercent.toFixed(0)}%</span>
+        </div>
+        <div class="readout" title="${hasTemp ? `CPU temperature: ${s.cpuTempC.toFixed(0)}°C` : "No CPU temperature sensor found"}">
+          <span class="label">CPU temp · ${hasTemp ? (tempLevel === "high" ? "hot" : tempLevel === "warn" ? "warm" : "normal") : "no sensor"}</span>
+          <span class="big num ${tempLevel}">${hasTemp ? `${Math.round(s.cpuTempC)}°C` : "—"}</span>
+        </div>
+      </div>
+
+      <div class="cpu-row fill" title="CPU: ${s.cpuPercent.toFixed(0)}% busy across ${s.cpuCores} cores (last minute shown)">
+        <div class="cpu-row-text">
+          <span class="label">CPU</span>
+          <b class="num ${cpuLevel}">${s.cpuPercent.toFixed(0)}%</b>
+          <span class="label num">${s.cpuCores} cores</span>
         </div>
         <div class="spark">${renderSparkline(state.cpuHistory)}</div>
       </div>
 
-      <div>
-        <div class="row-head">
-          <span>Memory</span>
-          <span class="val num">${s.ramUsedGb.toFixed(1)} / ${s.ramTotalGb.toFixed(1)} GB</span>
-        </div>
-        <div class="bar"><i class="${ramLevel}" style="width:${Math.min(100, s.ramPercent)}%"></i></div>
-      </div>
-
       <div class="stats">
-        <div class="stat" title="Load average (1 min): ${s.load1m.toFixed(2)}"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>
-        <div class="stat" title="Swap used: ${s.swapUsedGb.toFixed(1)} GB"><span class="label">Swap</span><b class="num">${s.swapUsedGb.toFixed(1)} GB</b></div>
+        <div class="stat" title="${loadTip}"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>
+        <div class="stat" title="${diskTip}"><span class="label">Disk</span><b class="num ${diskLevel}">${hasDisk ? `${s.diskPercent.toFixed(0)}%` : "—"}</b></div>
         <div class="stat" title="Uptime: ${fmtUptime(s.uptimeSecs)}"><span class="label">Up</span><b class="num">${fmtUptime(s.uptimeSecs)}</b></div>
       </div>
 

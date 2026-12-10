@@ -14,8 +14,9 @@
 
   const normal = {
     get_system_stats: () => ({
-      cpuPercent: 23 + Math.random() * 20, cpuCores: 8, cpuTempC: 54, ramPercent: 61,
+      cpuPercent: 23 + Math.random() * 20, cpuCores: 14, cpuTempC: 81, ramPercent: 61,
       ramUsedGb: 9.7, ramTotalGb: 15.6, load1m: 1.42, swapUsedGb: 0.3, uptimeSecs: 3 * 3600 + 720,
+      diskPercent: 69.6, diskFreeGb: 224, diskTotalGb: 776,
     }),
     get_quick_toggles: () => ({
       powerProfile: "balanced", batteryPercent: 82, batteryCharging: false,
@@ -67,6 +68,7 @@
     get_system_stats: () => ({
       cpuPercent: 100, cpuCores: 128, cpuTempC: 104, ramPercent: 97,
       ramUsedGb: 1022.4, ramTotalGb: 1024.0, load1m: 128.55, swapUsedGb: 123.4, uptimeSecs: 412 * 86400 + 23 * 3600,
+      diskPercent: 97.2, diskFreeGb: 12, diskTotalGb: 4096,
     }),
     get_quick_toggles: () => ({
       powerProfile: "power-saver", batteryPercent: 100, batteryCharging: true,

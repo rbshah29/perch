@@ -616,20 +616,27 @@ svg.i {
 
 /* ---------- Page: System ---------- */
 
-.hud-body[data-page="0"] { gap: 10px; }
+.hud-body[data-page="0"] { gap: 8px; }
 
-.sys-top {
-  display: flex;
-  align-items: stretch;
+/* Featured: memory and CPU temperature side by side, each a big number with a caption. */
+.sys-feature {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  min-height: 44px;
+  flex-shrink: 0;
 }
 
-.cpu-readout {
+.readout {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  flex-shrink: 0;
+  gap: 4px;
+}
+
+.readout > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .big {
@@ -637,6 +644,36 @@ svg.i {
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.03em;
+}
+
+/* Level colours for big numbers and stat values (levelClass in app.js). */
+.big.warn,
+.stat b.warn,
+.cpu-row b.warn { color: var(--warn); }
+
+.big.high,
+.stat b.high,
+.cpu-row b.high { color: var(--danger); }
+
+/* CPU: compact readout with the live history chart taking the spare width and height. */
+.cpu-row {
+  min-height: 24px;
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.cpu-row-text {
+  display: flex;
+  align-items: baseline;
+  align-self: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.cpu-row-text b {
+  font-weight: 600;
 }
 
 .spark {
@@ -653,9 +690,6 @@ svg.i {
 
 .spark-area { fill: var(--accent-soft); stroke: none; }
 .spark-line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
-
-/* System: number sits on top, the chart takes all spare height. */
-.cpu-readout { justify-content: flex-start; }
 
 .row-head {
   display: flex;
