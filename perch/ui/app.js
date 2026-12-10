@@ -1207,7 +1207,6 @@
         <footer class="hud-footer" title="Scroll here, or drag the page sideways, to switch pages">
           <div class="page-dots" id="page-dots"></div>
           <div class="footer-hint">Scroll to switch</div>
-          <div class="resize-edge-bottom" id="resize-edge-bottom" title="Drag to resize"></div>
           <div class="resize-grip" id="resize-grip" title="Drag to resize · double-click to toggle size"></div>
         </footer>`;
       updateSnapTitle();
@@ -1534,8 +1533,6 @@
       if (e.button !== 0) return;
       if (e.target.closest("#resize-grip")) {
         resizeOrigin = { x: e.screenX, y: e.screenY, edge: "se" };
-      } else if (e.target.closest("#resize-edge-bottom")) {
-        resizeOrigin = { x: e.screenX, y: e.screenY, edge: "s" };
       } else if (e.target.closest("#drag-handle") && !e.target.closest("button, [data-action]")) {
         dragOrigin = { x: e.screenX, y: e.screenY };
       } else if (e.target.closest("#hud-body")) {

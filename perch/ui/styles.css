@@ -448,7 +448,7 @@ svg.i {
   overflow: hidden;
   border-top: 1px solid var(--line);
   flex-shrink: 0;
-  cursor: ew-resize;
+  cursor: pointer; /* a page strip: click a dot or scroll; only the corner grip resizes */
 }
 
 .page-dots {
@@ -489,26 +489,17 @@ svg.i {
   white-space: nowrap;
 }
 
-.resize-edge-bottom {
-  position: absolute;
-  left: 14px;
-  right: 18px;
-  bottom: 0;
-  height: 5px;
-  cursor: ns-resize;
-}
-
 .resize-grip {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 10px;
-  height: 10px;
+  right: 0;
+  bottom: 0;
+  width: 16px; /* easier to hit; the drawn grip stays 10px in the corner */
+  height: 16px;
   cursor: nwse-resize;
   opacity: 0.6;
   background:
-    linear-gradient(135deg, transparent 55%, var(--faint) 56%, var(--faint) 64%, transparent 65%),
-    linear-gradient(135deg, transparent 80%, var(--faint) 81%, var(--faint) 89%, transparent 90%);
+    linear-gradient(135deg, transparent 55%, var(--faint) 56%, var(--faint) 64%, transparent 65%) right 3px bottom 3px / 10px 10px no-repeat,
+    linear-gradient(135deg, transparent 80%, var(--faint) 81%, var(--faint) 89%, transparent 90%) right 3px bottom 3px / 10px 10px no-repeat;
 }
 
 .resize-grip:hover { opacity: 1; }
