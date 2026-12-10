@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prev", action="store_true", help="Switch running HUD to previous page")
     parser.add_argument("--snap", action="store_true", help="Cycle running HUD dock edge/corner")
     parser.add_argument("--quit", action="store_true", help="Quit running HUD instance")
+    parser.add_argument("--settings", action="store_true", help="Open the settings window")
     parser.add_argument(
         "--install-bridge",
         action="store_true",
@@ -132,6 +133,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             print("Perch is not currently running.", file=sys.stderr)
             return 1
+
+    if args.settings:
+        if ipc.send_command("settings"):
+            return 0
+        from .app import run_gui
+
+        return run_gui(open_settings=True)
 
     # Single-instance convenience: if already running, expand/toggle it instead of opening a duplicate
     if ipc.send_command("expand"):

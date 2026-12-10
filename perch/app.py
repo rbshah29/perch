@@ -29,7 +29,19 @@ except ValueError:
 
 from gi.repository import Gdk, GLib, Gtk, WebKit2  # type: ignore  # noqa: E402
 
-from . import apps, claude, devstatus, ipc, media, shortcuts, toggles  # noqa: E402
+from . import (  # noqa: E402
+    antigravity,
+    apps,
+    claude,
+    codex,
+    devstatus,
+    ipc,
+    media,
+    monitors,
+    settings,
+    shortcuts,
+    toggles,
+)
 from .watchers import (  # noqa: E402
     Debouncer,
     DockerWatcher,
@@ -50,9 +62,9 @@ PILL_H = 48
 SNAP_MARGIN = 14
 CORNER_MAGNET = 48
 
-# Page indexes (must match PAGES in ui/app.js)
-MEDIA_PAGE = 3
-DEV_PAGE = 4
+# Page ids (must match PAGE_DEFS in ui/app.js)
+MEDIA_PAGE = "media"
+DEV_PAGE = "dev"
 
 
 def _migrate_from_corner_hud(data_dir: Path) -> None:
@@ -117,6 +129,9 @@ class PerchWindow(Gtk.Window):
             base_cache_directory=str(cache_dir),
         )
         web_ctx = WebKit2.WebContext.new_with_website_data_manager(data_mgr)
+        self._web_ctx = web_ctx  # shared with the settings window (same localStorage: theme)
+        self._settings_win: Optional["SettingsWindow"] = None
+        self._mon = monitors.Monitors()
 
         ucm = WebKit2.UserContentManager()
         ucm.register_script_message_handler("hud")
@@ -152,7 +167,7 @@ class PerchWindow(Gtk.Window):
 
         # Event-driven refresh instead of polling. Watchers run only while their page is on
         # screen; each change invalidates a cache and pushes a fresh snapshot to the UI.
-        self._view = {"page": 0, "pill": False}
+        self._view = {"page": "system", "pill": False}
         self._media_push = Debouncer(0.25, self._push_media)
         self._dev_push = Debouncer(0.4, self._push_dev)
         audio_cls = PulseWatcher if PulseWatcher(lambda: None).available else PipeWireWatcher
@@ -203,14 +218,16 @@ class PerchWindow(Gtk.Window):
         cr.restore()
         return False
 
-    def _eval_js(self, script: str) -> None:
+    def _eval_js(self, script: str, view: Optional[WebKit2.WebView] = None) -> None:
+        target = view or self.webview
+
         def _run() -> bool:
             try:
-                self.webview.run_javascript(script, None, None, None)
+                target.run_javascript(script, None, None, None)
             except Exception:
-                if hasattr(self.webview, "evaluate_javascript"):
+                if hasattr(target, "evaluate_javascript"):
                     try:
-                        self.webview.evaluate_javascript(script, -1, None, None, None, None)
+                        target.evaluate_javascript(script, -1, None, None, None, None)
                     except Exception:
                         pass
             return False
@@ -224,15 +241,53 @@ class PerchWindow(Gtk.Window):
             f"window.__hudEmit && window.__hudEmit({encoded_name}, {encoded_payload});"
         )
 
-    def _reply_js(self, req_id: int, ok: bool, data: Any) -> None:
+    def _reply_js(self, req_id: int, ok: bool, data: Any, view: Optional[WebKit2.WebView] = None) -> None:
         encoded = json.dumps(data)
         self._eval_js(
-            f"window.__hudResolve && window.__hudResolve({req_id}, {'true' if ok else 'false'}, {encoded});"
+            f"window.__hudResolve && window.__hudResolve({req_id}, {'true' if ok else 'false'}, {encoded});",
+            view,
         )
+
+    # ---------- Settings window ----------
+
+    def open_settings(self) -> bool:
+        if self._settings_win is None:
+            self._settings_win = SettingsWindow(self)
+            self._settings_win.connect("destroy", self._on_settings_closed)
+            self._settings_win.show_all()
+        self._settings_win.present()
+        return False
+
+    def _on_settings_closed(self, *_args: Any) -> None:
+        self._settings_win = None
+        self._emit_event("hud:settings-window", False)
+
+    def _on_settings_message(self, _ucm: WebKit2.UserContentManager, js_result: Any) -> None:
+        win = self._settings_win
+        if win is None:
+            return
+        try:
+            js_val = js_result.get_js_value()
+            msg = json.loads(js_val.to_string() if js_val is not None else "")
+        except Exception:
+            return
+        req_id = int(msg.get("id", 0))
+        cmd = str(msg.get("cmd", ""))
+        args = msg.get("args") or {}
+        if cmd == "close_window":
+            win.destroy()
+            return
+        if cmd not in SETTINGS_WINDOW_CMDS:
+            if req_id:
+                self._reply_js(req_id, False, f"Not available here: {cmd}", win.webview)
+            return
+        threading.Thread(
+            target=self._handle_async_cmd, args=(req_id, cmd, args, win.webview), daemon=True
+        ).start()
 
     # ---------- Change watchers ----------
 
-    def _set_view(self, page: int, pill: bool) -> None:
+    def _set_view(self, page: str, pill: bool) -> None:
         self._view = {"page": page, "pill": pill}
         media_on = not pill and page == MEDIA_PAGE
         dev_on = not pill and page == DEV_PAGE
@@ -278,6 +333,9 @@ class PerchWindow(Gtk.Window):
     def _on_ipc_command(self, cmd: str) -> None:
         if cmd == "quit":
             GLib.idle_add(self.destroy)
+            return
+        if cmd == "settings":
+            GLib.idle_add(self.open_settings)
             return
         self._emit_event("hud:control", cmd)
 
@@ -525,12 +583,17 @@ class PerchWindow(Gtk.Window):
                 self._reply_js(req_id, True, dock)
             return
         if cmd == "set_view":
-            self._set_view(int(args.get("page", 0)), bool(args.get("pill", False)))
+            self._set_view(str(args.get("page", "")), bool(args.get("pill", False)))
             if req_id:
                 self._reply_js(req_id, True, None)
             return
         if cmd == "close_window":
             self.destroy()
+            return
+        if cmd == "open_settings":
+            self.open_settings()
+            if req_id:
+                self._reply_js(req_id, True, None)
             return
         if cmd == "trigger_test_notification":
             ev = self._notif_monitor.create_test_notification(str(args.get("appKind", "slack")))
@@ -544,10 +607,20 @@ class PerchWindow(Gtk.Window):
             target=self._handle_async_cmd, args=(req_id, cmd, args), daemon=True
         ).start()
 
-    def _handle_async_cmd(self, req_id: int, cmd: str, args: dict) -> None:
+    def _handle_async_cmd(
+        self, req_id: int, cmd: str, args: dict, view: Optional[WebKit2.WebView] = None
+    ) -> None:
         try:
             if cmd == "get_system_stats":
                 res: Any = self._sys.snapshot()
+                self._mon.sample_disk()
+            elif cmd == "get_metrics":
+                ids = args.get("ids")
+                res = self._mon.collect(
+                    [str(i) for i in ids] if isinstance(ids, list) else [], args.get("config")
+                )
+            elif cmd == "get_monitor_catalog":
+                res = monitors.catalog()
             elif cmd == "get_running_apps":
                 res = detect_running_apps()
             elif cmd == "get_shortcuts":
@@ -556,6 +629,18 @@ class PerchWindow(Gtk.Window):
                 res = claude.scan_claude_usage(
                     args.get("profile"), force=bool(args.get("force", False))
                 )
+            elif cmd == "get_codex_usage":
+                res = codex.scan_codex_usage(force=bool(args.get("force", False)))
+            elif cmd == "get_antigravity_status":
+                res = antigravity.scan_antigravity(force=bool(args.get("force", False)))
+            elif cmd == "detect_ai_tools":
+                res = {"codex": codex.is_installed(), "antigravity": antigravity.is_installed()}
+            elif cmd == "get_settings":
+                res = settings.load_settings()
+            elif cmd == "save_settings":
+                res = settings.save_settings(args.get("settings"))
+                if view is not None and view is not self.webview:
+                    self._emit_event("hud:settings", res["settings"])  # apply live in the HUD
             elif cmd == "focus_or_launch_app":
                 res = apps.focus_or_launch(str(args.get("appId", "")))
             elif cmd == "check_gnome_bridge":
@@ -594,12 +679,14 @@ class PerchWindow(Gtk.Window):
             else:
                 raise ValueError(f"Unknown command: {cmd}")
             if req_id:
-                self._reply_js(req_id, True, res)
+                self._reply_js(req_id, True, res, view)
         except Exception as exc:
             if req_id:
-                self._reply_js(req_id, False, str(exc))
+                self._reply_js(req_id, False, str(exc), view)
 
     def _on_destroy(self, *_args: Any) -> None:
+        if self._settings_win is not None:
+            self._settings_win.destroy()
         self._audio_watch.stop()
         self._mpris_watch.stop()
         self._docker_watch.stop()
@@ -610,8 +697,45 @@ class PerchWindow(Gtk.Window):
         Gtk.main_quit()
 
 
-def run_gui() -> int:
+SETTINGS_WINDOW_CMDS = {
+    "get_settings",
+    "save_settings",
+    "detect_ai_tools",
+    "get_monitor_catalog",
+}
+
+
+class SettingsWindow(Gtk.Window):
+    """An ordinary desktop window for settings; shares the HUD's web storage and Python side."""
+
+    def __init__(self, hud: PerchWindow) -> None:
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.set_title("Perch Settings")
+        self.set_wmclass("perch-settings", "Perch")
+        self.set_icon_name("perch")
+        self.set_default_size(720, 800)
+        self.set_position(Gtk.WindowPosition.CENTER)
+
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("hud")
+        ucm.connect("script-message-received::hud", hud._on_settings_message)
+        try:
+            self.webview = WebKit2.WebView(web_context=hud._web_ctx, user_content_manager=ucm)
+        except TypeError:
+            self.webview = WebKit2.WebView.new_with_user_content_manager(ucm)
+        ws = self.webview.get_settings()
+        ws.set_allow_file_access_from_file_urls(True)
+        ws.set_allow_universal_access_from_file_urls(True)
+        self.webview.connect("context-menu", lambda *_args: True)
+        self.add(self.webview)
+        page = Path(__file__).resolve().parent / "ui" / "settings.html"
+        self.webview.load_uri(page.as_uri())
+
+
+def run_gui(open_settings: bool = False) -> int:
     win = PerchWindow()
+    if open_settings:
+        GLib.timeout_add(400, win.open_settings)
 
     def _sig_quit(*_args: Any) -> bool:
         win.destroy()

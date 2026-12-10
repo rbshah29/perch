@@ -1,52 +1,7 @@
 (() => {
   "use strict";
 
-  // ---------- WebKit2GTK <-> Python RPC Bridge ----------
-
-  let nextReqId = 1;
-  const pending = new Map();
-  const listeners = new Map();
-
-  window.__hudResolve = (id, ok, data) => {
-    const entry = pending.get(id);
-    if (!entry) return;
-    pending.delete(id);
-    if (ok) entry.resolve(data);
-    else entry.reject(new Error(String(data)));
-  };
-
-  window.__hudEmit = (eventName, payload) => {
-    const set = listeners.get(eventName);
-    if (!set) return;
-    for (const cb of set) {
-      try {
-        cb(payload);
-      } catch {
-        // ignore listener error
-      }
-    }
-  };
-
-  function invoke(cmd, args = {}) {
-    return new Promise((resolve, reject) => {
-      const handler =
-        window.webkit &&
-        window.webkit.messageHandlers &&
-        window.webkit.messageHandlers.hud;
-      if (!handler) {
-        reject(new Error("WebKit bridge unavailable"));
-        return;
-      }
-      const id = nextReqId++;
-      pending.set(id, { resolve, reject });
-      handler.postMessage(JSON.stringify({ id, cmd, args }));
-    });
-  }
-
-  function listen(eventName, cb) {
-    if (!listeners.has(eventName)) listeners.set(eventName, new Set());
-    listeners.get(eventName).add(cb);
-  }
+  const { invoke, listen, icon, ICON_PATHS, PILL_METRICS, normalizeSettings, pageTitle } = window.Perch;
 
   // ---------- Constants & State ----------
 
@@ -54,8 +9,14 @@
   const MIN_SIZE = { width: 344, height: 244 };
   const MAX_WIDTH = 396;
   const DEFAULT_MAX_HEIGHT = 1200;
-  const PAGES = ["System", "Shortcuts", "Claude CLI", "Media & Call", "Dev Status", "Alerts"];
-  const ALERTS_PAGE_IDX = 5;
+
+  function loadCachedSettings() {
+    try {
+      return normalizeSettings(JSON.parse(localStorage.getItem("hud.settings") || "null"));
+    } catch {
+      return normalizeSettings(null);
+    }
+  }
 
   const DOCK_PRESETS = [
     { label: "top-right", pos: { edge: "right", xRatio: 1, yRatio: 0 } },
@@ -110,7 +71,12 @@
   }
 
   const state = {
-    page: 0,
+    pageId: "system",
+    settings: loadCachedSettings(),
+    metrics: {}, // monitor id -> display data (custom pages)
+    aiDetected: null, // { codex: bool, antigravity: bool }
+    codex: null,
+    antigravity: null,
     isPill: false,
     ghostEnabled: localStorage.getItem("hud.ghost") !== "false",
     isDimmed: false,
@@ -153,6 +119,16 @@
     if (days > 0) return `${days}d ${hrs}h`;
     if (hrs > 0) return `${hrs}h ${mins}m`;
     return `${mins}m`;
+  }
+
+  function fmtAgo(ms) {
+    if (!ms) return "never";
+    const mins = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (mins < 1) return "just now";
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 48) return `${hrs}h ago`;
+    return `${Math.round(hrs / 24)}d ago`;
   }
 
   function fmtTimeShort(ms) {
@@ -274,9 +250,72 @@
     else refreshForPage();
   }
 
+  // ---------- Pages & settings ----------
+
+  function visiblePages() {
+    return state.settings.pages.filter((p) => p.on).map((p) => p.id);
+  }
+
+  function pageById(id) {
+    return state.settings.pages.find((p) => p.id === id);
+  }
+
+  const isCustom = (id) => Boolean(pageById(id) && pageById(id).custom);
+
+  function shows(pageId, item) {
+    const m = state.settings.items[pageId];
+    return !m || m[item] !== false;
+  }
+
+  function pageIndex() {
+    return Math.max(0, visiblePages().indexOf(state.pageId));
+  }
+
+  // Keeps the current page valid after settings hide it.
+  function ensureVisiblePage() {
+    const vis = visiblePages();
+    if (!vis.includes(state.pageId)) state.pageId = vis[0];
+  }
+
+  // Settings are edited in the settings window (settings.js); the HUD only writes them on first run.
+  function applySettings(next, persist) {
+    state.settings = normalizeSettings(next, state.aiDetected || {});
+    localStorage.setItem("hud.settings", JSON.stringify(state.settings));
+    ensureVisiblePage();
+    if (persist) invoke("save_settings", { settings: state.settings }).catch(() => {});
+  }
+
+  // settings.json is the source of truth; the localStorage copy only paints the first frame.
+  async function loadSettings() {
+    let res = null;
+    try {
+      res = await invoke("get_settings");
+    } catch {
+      return;
+    }
+    if (res && res.settings) {
+      applySettings(res.settings, false);
+    } else if (!(res && res.error)) {
+      // First run: show Codex / Antigravity pages only if they're installed.
+      await detectAiTools();
+      applySettings(null, true);
+    }
+    render();
+    refreshForPage();
+  }
+
+  async function detectAiTools() {
+    try {
+      state.aiDetected = await invoke("detect_ai_tools");
+    } catch {
+      // ignore
+    }
+  }
+
   function goToPage(idx) {
-    state.page = (idx + PAGES.length) % PAGES.length;
-    if (state.page === ALERTS_PAGE_IDX) state.unreadAlerts = false;
+    const vis = visiblePages();
+    state.pageId = vis[((idx % vis.length) + vis.length) % vis.length];
+    if (state.pageId === "alerts") state.unreadAlerts = false;
     markActivity();
     render();
     const bodyEl = document.getElementById("hud-body");
@@ -285,7 +324,7 @@
   }
 
   function switchPage(delta) {
-    goToPage(state.page + delta);
+    goToPage(pageIndex() + delta);
   }
 
   // ---------- Notifications & Shortcuts ----------
@@ -307,7 +346,7 @@
       return;
     }
 
-    if (state.page !== ALERTS_PAGE_IDX || state.isPill) state.unreadAlerts = true;
+    if (state.pageId !== "alerts" || state.isPill) state.unreadAlerts = true;
 
     if (!state.dnd) {
       wakeWithoutTimer();
@@ -345,47 +384,8 @@
     }
   }
 
-  // ---------- Icons (single-weight line icons, inherit currentColor) ----------
 
-  const ICON_PATHS = {
-    slack: `<rect x="3" y="10" width="8" height="3" rx="1.5"/><rect x="13" y="11" width="8" height="3" rx="1.5"/><rect x="10" y="3" width="3" height="8" rx="1.5"/><rect x="11" y="13" width="3" height="8" rx="1.5"/>`,
-    chrome: `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.2M8.97 13.75 4.9 6.7M15.03 13.75l-4.1 7.1"/>`,
-    brave: `<path d="M12 3 5.5 5.5 4.5 11.5c.8 4.2 3.5 7.2 7.5 9.5 4-2.3 6.7-5.3 7.5-9.5L18.5 5.5 12 3z"/><path d="m9 10 3 2 3-2M10.5 15l1.5 1 1.5-1"/>`,
-    terminator: `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M6 9l2.5 2.5L6 14"/>`,
-    terminal: `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3.5 3L7 15M13 15h4"/>`,
-    files: `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>`,
-    vscode: `<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>`,
-    app: `<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/>`,
-    globe: `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>`,
-    mail: `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>`,
-    chat: `<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z"/>`,
-    music: `<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>`,
-    notes: `<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>`,
-    code: `<path d="m8 8-5 4 5 4M16 8l5 4-5 4"/>`,
-    calendar: `<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>`,
-    android: `<path d="M5 15a7 7 0 0 1 14 0v3H5v-3z"/><path d="M8 9.5 6.5 7M16 9.5 17.5 7"/><circle cx="9.5" cy="13.5" r=".6"/><circle cx="14.5" cy="13.5" r=".6"/>`,
-    sun: `<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>`,
-    moon: `<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>`,
-    ghost: `<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>`,
-    snap: `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="13" y="7" width="4" height="4" rx="1" fill="currentColor"/>`,
-    minimize: `<path d="M6 12h12"/>`,
-    expand: `<rect x="5" y="5" width="14" height="14" rx="2"/>`,
-    close: `<path d="M7 7l10 10M17 7 7 17"/>`,
-    refresh: `<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>`,
-    prev: `<path d="M18 6 9 12l9 6V6zM6 6v12"/>`,
-    next: `<path d="m6 6 9 6-9 6V6zM18 6v12"/>`,
-    play: `<path d="M8 5.5v13l10.5-6.5L8 5.5z" fill="currentColor"/>`,
-    pause: `<path d="M8 5v14M16 5v14" stroke-width="2.5"/>`,
-    mic: `<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>`,
-    micOff: `<path d="M15 10V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.6 2.5M5.5 11a6.5 6.5 0 0 0 10.6 5M18.5 11c0 .8-.1 1.5-.4 2.2M12 17.5V21M4 4l16 16"/>`,
-    volume: `<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>`,
-    volumeOff: `<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="m16 10 4 4M20 10l-4 4"/>`,
-    minus: `<path d="M7 12h10"/>`,
-    plus: `<path d="M7 12h10M12 7v10"/>`,
-    headphones: `<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.5" y="14" width="4" height="6" rx="1.5"/><rect x="16.5" y="14" width="4" height="6" rx="1.5"/>`,
-  };
 
-  const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
 
   // Shortcuts come from Python (built-ins or ~/.config/perch/shortcuts.json).
   // This list is only what shows before the first reply arrives.
@@ -445,41 +445,61 @@
       ? `Disk (/): ${s.diskPercent.toFixed(0)}% used · ${s.diskFreeGb.toFixed(0)} GB free of ${s.diskTotalGb.toFixed(0)} GB`
       : "Disk usage unavailable";
 
-    return `
-      <div class="sys-feature">
-        <div class="readout" title="Memory: ${s.ramUsedGb.toFixed(1)} of ${s.ramTotalGb.toFixed(1)} GB in use">
+    const on = (item) => shows("system", item);
+    const feature = [
+      on("memory") &&
+        `<div class="readout" title="Memory: ${s.ramUsedGb.toFixed(1)} of ${s.ramTotalGb.toFixed(1)} GB in use">
           <span class="label">Memory · <span class="num">${s.ramUsedGb.toFixed(1)} / ${s.ramTotalGb.toFixed(1)} GB</span></span>
           <span class="big num ${ramLevel}">${s.ramPercent.toFixed(0)}%</span>
-        </div>
-        <div class="readout" title="${hasTemp ? `CPU temperature: ${s.cpuTempC.toFixed(0)}°C` : "No CPU temperature sensor found"}">
+        </div>`,
+      on("temp") &&
+        `<div class="readout" title="${hasTemp ? `CPU temperature: ${s.cpuTempC.toFixed(0)}°C` : "No CPU temperature sensor found"}">
           <span class="label">CPU temp · ${hasTemp ? (tempLevel === "high" ? "hot" : tempLevel === "warn" ? "warm" : "normal") : "no sensor"}</span>
           <span class="big num ${tempLevel}">${hasTemp ? `${Math.round(s.cpuTempC)}°C` : "—"}</span>
-        </div>
-      </div>
+        </div>`,
+    ].filter(Boolean);
+    const stats = [
+      on("load") && `<div class="stat" title="${loadTip}"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>`,
+      on("disk") && `<div class="stat" title="${diskTip}"><span class="label">Disk</span><b class="num ${diskLevel}">${hasDisk ? `${s.diskPercent.toFixed(0)}%` : "—"}</b></div>`,
+      on("uptime") && `<div class="stat" title="Uptime: ${fmtUptime(s.uptimeSecs)}"><span class="label">Up</span><b class="num">${fmtUptime(s.uptimeSecs)}</b></div>`,
+    ].filter(Boolean);
+    const buttons = [
+      on("power") &&
+        `<button class="ctl" data-action="power" title="Switch power profile">
+          <span class="ctl-label">${escapeHtml(profName)}${battery}</span>
+        </button>`,
+      on("focus") &&
+        `<button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">
+          <span class="ctl-label">${state.dnd ? "Silenced" : "Focus"}</span>
+        </button>`,
+    ].filter(Boolean);
+    if (!feature.length && !stats.length && !buttons.length && !on("cpu")) return nothingShown();
 
-      <div class="cpu-row fill" title="CPU: ${s.cpuPercent.toFixed(0)}% busy across ${s.cpuCores} cores (last minute shown)">
+    const cols = (n) => `style="grid-template-columns: repeat(${n}, minmax(0, 1fr))"`;
+    return `
+      ${feature.length ? `<div class="sys-feature" ${cols(feature.length)}>${feature.join("")}</div>` : ""}
+
+      ${
+        on("cpu")
+          ? `<div class="cpu-row fill" title="CPU: ${s.cpuPercent.toFixed(0)}% busy across ${s.cpuCores} cores (last minute shown)">
         <div class="cpu-row-text">
           <span class="label">CPU</span>
           <b class="num ${cpuLevel}">${s.cpuPercent.toFixed(0)}%</b>
           <span class="label num">${s.cpuCores} cores</span>
         </div>
         <div class="spark">${renderSparkline(state.cpuHistory)}</div>
-      </div>
+      </div>`
+          : ""
+      }
 
-      <div class="stats">
-        <div class="stat" title="${loadTip}"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>
-        <div class="stat" title="${diskTip}"><span class="label">Disk</span><b class="num ${diskLevel}">${hasDisk ? `${s.diskPercent.toFixed(0)}%` : "—"}</b></div>
-        <div class="stat" title="Uptime: ${fmtUptime(s.uptimeSecs)}"><span class="label">Up</span><b class="num">${fmtUptime(s.uptimeSecs)}</b></div>
-      </div>
+      ${stats.length ? `<div class="stats" ${cols(stats.length)}>${stats.join("")}</div>` : ""}
 
-      <div class="toggles">
-        <button class="ctl" data-action="power" title="Switch power profile">
-          <span class="ctl-label">${escapeHtml(profName)}${battery}</span>
-        </button>
-        <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">
-          <span class="ctl-label">${state.dnd ? "Silenced" : "Focus"}</span>
-        </button>
-      </div>`;
+      ${buttons.length ? `<div class="toggles" ${cols(buttons.length)}>${buttons.join("")}</div>` : ""}`;
+  }
+
+  // Shown when every item on a page is switched off in settings.
+  function nothingShown() {
+    return `<div class="empty">Nothing selected for this page<small><button class="link-btn" data-action="settings">Open settings</button> to choose what shows here</small></div>`;
   }
 
   function renderShortcutsPage() {
@@ -494,9 +514,11 @@
         </button>`;
     }).join("");
 
-    let status;
+    let status = "";
     const cfgError = state.shortcuts && state.shortcuts.error;
-    if (state.appFeedback) {
+    if (!shows("shortcuts", "status") && !cfgError) {
+      status = "";
+    } else if (state.appFeedback) {
       status = `<div class="app-status"><b>${escapeHtml(state.appFeedback.app)}</b><span>${escapeHtml(state.appFeedback.status)}</span></div>`;
     } else if (cfgError) {
       status = `<div class="app-status is-warn" title="${escapeHtml(cfgError)}"><b>Check shortcuts.json</b><span class="ellipsis">${escapeHtml(cfgError)}</span></div>`;
@@ -555,11 +577,17 @@
         </div>`;
     }
 
+    if (!shows("claude", "session") && !shows("claude", "week") && !shows("claude", "models")) {
+      return `<div class="claude-head">${left}${right}</div>${nothingShown()}`;
+    }
+
     // Default size: session, week and one per-model limit. Tall: every limit the API reports.
-    const modelRows = [
-      ["This week · Sonnet", c.weekSonnet],
-      ["This week · Opus", c.weekOpus],
-    ].filter(([, w]) => w);
+    const modelRows = shows("claude", "models")
+      ? [
+          ["This week · Sonnet", c.weekSonnet],
+          ["This week · Opus", c.weekOpus],
+        ].filter(([, w]) => w)
+      : [];
     const extra = modelRows
       .map(([label, w], i) => renderQuotaRow(label, w, i === 0 ? "" : "tall"))
       .join("");
@@ -572,11 +600,97 @@
     return `
       <div class="claude-head">${left}${right}</div>
       <div class="quota-list">
-        ${renderQuotaRow("Session", c.session)}
-        ${renderQuotaRow("This week", c.week)}
+        ${shows("claude", "session") ? renderQuotaRow("Session", c.session) : ""}
+        ${shows("claude", "week") ? renderQuotaRow("This week", c.week) : ""}
         ${extra}
       </div>
       ${foot}`;
+  }
+
+  const refreshBtn = (action, updatedMs, what) =>
+    `<button class="icon-btn" data-action="${action}" aria-label="Refresh ${what}" title="${updatedMs ? `Updated ${fmtAgo(updatedMs)} · refresh` : "Refresh"}">${icon("refresh")}</button>`;
+
+  function renderCodexPage() {
+    const c = state.codex;
+    if (!c) return `<div class="empty">Reading Codex usage…</div>`;
+    if (!c.installed) {
+      return `<div class="empty">Codex CLI not found<small>Install Codex and run it once; its limits show here</small></div>`;
+    }
+    const plan = c.plan ? c.plan.charAt(0).toUpperCase() + c.plan.slice(1) : "";
+    const head = `
+      <div class="claude-head">
+        <div class="claude-head-left">
+          ${plan ? `<b title="${escapeHtml(plan)}">${escapeHtml(plan)}</b>` : ""}
+          <span class="label ellipsis" title="${escapeHtml(c.model || "Codex")}">${escapeHtml(c.model || "Codex")}</span>
+        </div>
+        <div class="claude-head-right">${refreshBtn("codex-refresh", c.asOfMs, "Codex usage")}</div>
+      </div>`;
+    if (c.status !== "ok") {
+      return `${head}<div class="empty">${escapeHtml(c.error || "No usage yet")}<small>Limits are read from Codex's session logs after each run</small></div>`;
+    }
+    const row = (w) => (w ? renderQuotaRow(`${w.label}${w.hasReset ? " · since reset" : ""}`, w) : "");
+    const rows = [shows("codex", "primary") && row(c.primary), shows("codex", "secondary") && row(c.secondary)].filter(Boolean);
+    if (!shows("codex", "primary") && !shows("codex", "secondary")) return `${head}${nothingShown()}`;
+    return `
+      ${head}
+      <div class="quota-list">${rows.join("") || `<div class="label">Codex didn't report these limits</div>`}</div>
+      <div class="foot-note num" title="Codex only reports limits while you use it">As of ${fmtAgo(c.asOfMs)} · from your last Codex run</div>`;
+  }
+
+  function renderAntigravityPage() {
+    const a = state.antigravity;
+    if (!a) return `<div class="empty">Reading Antigravity activity…</div>`;
+    if (!a.installed) {
+      return `<div class="empty">Antigravity not found<small>Install the Antigravity CLI (agy) to track it here</small></div>`;
+    }
+    const head = `
+      <div class="claude-head">
+        <div class="claude-head-left">
+          <span class="dot ${a.running ? "up" : "down"}" aria-hidden="true"></span>
+          <b>${a.running ? "Running" : "Not running"}</b>
+          <span class="label ellipsis num">${a.conversations} conversation${a.conversations === 1 ? "" : "s"}</span>
+        </div>
+        <div class="claude-head-right">${refreshBtn("antigravity-refresh", null, "Antigravity activity")}</div>
+      </div>`;
+    const on = (item) => shows("antigravity", item);
+    if (!on("counts") && !on("chart") && !on("last")) return `${head}${nothingShown()}`;
+
+    const daily = a.daily || [];
+    const peak = Math.max(1, ...daily);
+    const summary = daily.map((n, i) => `${a.dayLabels[i]} ${n}`).join(", ");
+    const parts = [];
+    if (on("counts")) {
+      parts.push(`
+        <div class="sys-feature">
+          <div class="readout"><span class="label">Prompts today</span><span class="big num">${a.promptsToday}</span></div>
+          <div class="readout"><span class="label">Last 7 days</span><span class="big num">${a.promptsWeek}</span></div>
+        </div>`);
+    }
+    if (on("chart")) {
+      parts.push(`
+        <div class="week-bars" role="img" aria-label="Prompts per day, last 7 days: ${escapeHtml(summary)}">
+          ${daily
+            .map(
+              (n, i) => `
+            <div class="wb ${i === daily.length - 1 ? "today" : ""}" title="${escapeHtml(a.dayLabels[i])}: ${n} prompt${n === 1 ? "" : "s"}">
+              <div class="wb-track"><i style="height:${n ? Math.max(6, (n / peak) * 100).toFixed(0) : 0}%"></i></div>
+              <span>${escapeHtml(a.dayLabels[i])}</span>
+            </div>`
+            )
+            .join("")}
+        </div>`);
+    }
+    if (on("last")) {
+      parts.push(`
+        <div class="output-row">
+          <span class="label">Last used <span class="num">${fmtAgo(a.lastUsedMs)}</span></span>
+          ${a.lastProject ? `<span class="ellipsis" title="${escapeHtml(a.lastProject)}">${escapeHtml(a.lastProject)}</span>` : ""}
+        </div>`);
+    }
+    return `
+      ${head}
+      ${parts.join("")}
+      <div class="foot-note">Quota isn't stored on this computer: run <b>&nbsp;/usage&nbsp;</b> in agy</div>`;
   }
 
   function renderMediaPage() {
@@ -594,8 +708,10 @@
     const outLabel = out.label || "Default output";
     const sinks = out.sinks || [];
 
+    const on = (item) => shows("media", item);
+    if (!on("player") && !on("audio") && !on("outputs")) return nothingShown();
     return `
-      <div class="now-playing">
+      ${on("player") ? `<div class="now-playing">
         <div class="track">
           <span class="label" title="${escapeHtml(m.player || "Media")}">${escapeHtml(m.player || "Media")}</span>
           <span class="track-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
@@ -607,9 +723,9 @@
           <button class="icon-btn play" data-action="media" data-media-act="play-pause" aria-label="${isPlaying ? "Pause" : "Play"}" title="${isPlaying ? "Pause" : "Play"}">${icon(isPlaying ? "pause" : "play")}</button>
           <button class="icon-btn" data-action="media" data-media-act="next" title="Next" aria-label="Next">${icon("next")}</button>
         </div>
-      </div>
+      </div>` : ""}
 
-      <div class="audio-row">
+      ${on("audio") ? `<div class="audio-row">
         <button class="ctl ${mic.muted ? "danger" : ""}" data-action="mic" title="Mute or unmute your microphone">
           ${icon(mic.muted ? "micOff" : "mic")}<span class="ctl-label">${mic.muted ? "Mic muted" : "Mic on"}</span>
         </button>
@@ -621,10 +737,10 @@
         </div>
       </div>
 
-      <div class="bar vol-bar tall"><i style="width:${volPct}%"></i></div>
+      <div class="bar vol-bar tall"><i style="width:${volPct}%"></i></div>` : ""}
 
       ${
-        sinks.length > 1
+        on("outputs") && sinks.length > 1
           ? `<div class="tall">
               <div class="section-head">Output</div>
               <div class="list">${sinks
@@ -640,12 +756,12 @@
           : ""
       }
 
-      <div class="output-row ${sinks.length > 1 ? "short-only" : ""}">
+      ${on("outputs") ? `<div class="output-row ${sinks.length > 1 ? "short-only" : ""}">
         <span class="output-name" title="${escapeHtml(outLabel)}">${icon("headphones")}<span class="ellipsis">${escapeHtml(outLabel)}</span></span>
         <button class="ctl sm" data-action="sink" title="Next output device"${out.sinkCount < 2 ? " disabled" : ""}>
           <span class="ctl-label">Switch${out.sinkCount > 1 ? ` <span class="num">(${out.sinkCount})</span>` : ""}</span>
         </button>
-      </div>`;
+      </div>` : ""}`;
   }
 
   function renderDevStatusPage() {
@@ -698,14 +814,26 @@
 
     const upPorts = ports.filter((p) => p.up).length;
     const upContainers = containers.filter((c) => c.running).length;
+    const showPorts = shows("dev", "ports");
+    const showContainers = shows("dev", "containers");
+    if (!showPorts && !showContainers) return nothingShown();
+    const refresh = `<button class="icon-btn" data-action="dev-refresh" title="Refresh" aria-label="Refresh">${icon("refresh")}</button>`;
     return `
-      <div class="section-head">
+      ${
+        showPorts
+          ? `<div class="section-head">
         <span>Ports · <span class="num">${upPorts} listening</span></span>
-        <button class="icon-btn" data-action="dev-refresh" title="Refresh" aria-label="Refresh">${icon("refresh")}</button>
+        ${refresh}
       </div>
-      ${ports.length ? `<div class="ports">${portsHtml}</div>` : `<div class="label">No ports to watch</div>`}
-      <div class="section-head"><span>Containers · <span class="num">${upContainers} of ${containers.length} running</span></span></div>
-      ${dockerHtml}`;
+      ${ports.length ? `<div class="ports">${portsHtml}</div>` : `<div class="label">No ports to watch</div>`}`
+          : ""
+      }
+      ${
+        showContainers
+          ? `<div class="section-head"><span>Containers · <span class="num">${upContainers} of ${containers.length} running</span></span>${showPorts ? "" : refresh}</div>
+      ${dockerHtml}`
+          : ""
+      }`;
   }
 
   function renderAlertsPage() {
@@ -740,10 +868,14 @@
           <button class="${state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="1" aria-pressed="${state.filterAllAlerts}"
             title="Show notifications from every app">All</button>
         </div>
-        <div class="toolbar-right">
+        ${
+          shows("alerts", "controls")
+            ? `<div class="toolbar-right">
           <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">${state.dnd ? "Silenced" : "Focus"}</button>
           <button class="ctl" data-action="test-glow" title="Send a sample notification">Test</button>
-        </div>
+        </div>`
+            : ""
+        }
       </div>
       <div class="alerts-scroll">${listHtml}</div>`;
   }
@@ -761,14 +893,48 @@
     }
   }
 
-  const PAGE_RENDERERS = [
-    renderSystemPage,
-    renderShortcutsPage,
-    renderClaudePage,
-    renderMediaPage,
-    renderDevStatusPage,
-    renderAlertsPage,
-  ];
+  // Custom pages: monitors picked in the settings window. Python formats every value
+  // (monitors.py), so each one renders the same way: head, detail line, bar or sparkline, rows.
+  function renderMonitor(id) {
+    const m = state.metrics[id];
+    if (!m) return `<section class="mon"><div class="mon-head"><span class="label">Loading…</span></div></section>`;
+    const rows = (m.rows || [])
+      .map(
+        (r) => `<div class="mon-row" title="${escapeHtml(`${r.label}: ${r.value}`)}"><span class="ellipsis">${escapeHtml(r.label)}</span><span class="num ellipsis ${r.level}">${escapeHtml(r.value)}</span></div>`
+      )
+      .join("");
+    return `
+      <section class="mon ${m.pending ? "is-pending" : ""}">
+        <div class="mon-head">
+          <span class="mon-title ellipsis" title="${escapeHtml(m.title)}">${escapeHtml(m.title)}</span>
+          ${m.value !== null && m.value !== undefined ? `<b class="mon-value num ${m.level}" title="${escapeHtml(m.value)}">${escapeHtml(m.value)}</b>` : ""}
+        </div>
+        ${m.sub ? `<div class="mon-sub" title="${escapeHtml(m.sub)}">${escapeHtml(m.sub)}</div>` : ""}
+        ${m.bar !== null && m.bar !== undefined ? `<div class="bar"><i class="${m.level}" style="width:${Math.max(0, Math.min(100, m.bar))}%"></i></div>` : ""}
+        ${m.spark && m.spark.length > 1 ? `<div class="mon-spark">${renderSparkline(m.spark)}</div>` : ""}
+        ${rows ? `<div class="mon-rows">${rows}</div>` : ""}
+        ${m.note ? `<div class="foot-note ${m.level === "high" ? "warn" : ""}">${escapeHtml(m.note)}</div>` : ""}
+      </section>`;
+  }
+
+  function renderMonitorPage() {
+    const page = pageById(state.pageId);
+    if (!page.widgets.length) {
+      return `<div class="empty">No monitors on this page yet<small><button class="link-btn" data-action="settings">Open settings</button> to add some from the catalog</small></div>`;
+    }
+    return page.widgets.map(renderMonitor).join("");
+  }
+
+  const PAGE_RENDERERS = {
+    system: renderSystemPage,
+    shortcuts: renderShortcutsPage,
+    claude: renderClaudePage,
+    codex: renderCodexPage,
+    antigravity: renderAntigravityPage,
+    media: renderMediaPage,
+    dev: renderDevStatusPage,
+    alerts: renderAlertsPage,
+  };
 
   // ---------- Theme (light / dark; follows the system until chosen) ----------
 
@@ -808,7 +974,7 @@
   // The window keeps the size the user set. Pages with a fixed amount of content stay compact and
   // top-aligned (no stretched gaps); System and Shortcuts stretch so the chart and tiles fill the height.
 
-  const COMPACT_PAGES = new Set([2, 3, 4, 5]);
+  const COMPACT_PAGES = new Set(["claude", "codex", "antigravity", "media", "dev", "alerts"]);
 
   // ---------- DOM ----------
 
@@ -841,6 +1007,7 @@
         <header class="hud-header" id="drag-handle">
           <div class="page-title" id="page-title"></div>
           <div class="header-controls">
+            <button class="icon-btn" id="btn-settings" data-action="settings" title="Settings: pages and monitors" aria-label="Open settings">${icon("sliders")}</button>
             <button class="icon-btn" id="btn-theme" data-action="theme" aria-label="${themeTitle()}" title="${themeTitle()}">${icon(currentTheme() === "dark" ? "sun" : "moon")}</button>
             <button class="icon-btn ${state.ghostEnabled ? "active" : ""}" id="btn-ghost" data-action="ghost" title="Ghost mode: turn see-through when idle" aria-label="Ghost mode: turn see-through when idle">${icon("ghost")}</button>
             <button class="icon-btn" id="btn-snap" data-action="snap" aria-label="Move to next corner">${icon("snap")}</button>
@@ -881,12 +1048,20 @@
       return;
     }
     const pct = (v) => (v === null || v === undefined ? "—" : `${Math.round(v)}%`);
+    const sys = state.sys || {};
+    const value = {
+      cpu: () => pct(sys.cpuPercent),
+      ram: () => pct(sys.ramPercent),
+      temp: () => (sys.cpuTempC === null || sys.cpuTempC === undefined ? "—" : `${Math.round(sys.cpuTempC)}°`),
+      disk: () => pct(sys.diskPercent),
+      load: () => (sys.load1m === null || sys.load1m === undefined ? "—" : sys.load1m.toFixed(2)),
+      claude: () => pct(state.claude && state.claude.session && state.claude.session.utilization),
+      codex: () => pct(state.codex && state.codex.primary && state.codex.primary.utilization),
+    };
     setHTML(
       slot,
       `<div class="pill-metrics num">
-        <span>CPU<b>${pct(state.sys && state.sys.cpuPercent)}</b></span>
-        <span>RAM<b>${pct(state.sys && state.sys.ramPercent)}</b></span>
-        <span>Claude<b>${pct(state.claude && state.claude.session && state.claude.session.utilization)}</b></span>
+        ${state.settings.pill.map((m) => `<span>${PILL_METRICS[m]}<b>${value[m]()}</b></span>`).join("")}
       </div>`
     );
   }
@@ -897,9 +1072,12 @@
       return;
     }
 
+    const vis = visiblePages();
+    const viewId = state.pageId;
+    const custom = isCustom(viewId);
     setHTML(
       document.getElementById("page-title"),
-      `<span class="ellipsis">${PAGES[state.page]}</span><span class="page-count num">${state.page + 1}/${PAGES.length}</span>`
+      `<span class="ellipsis">${escapeHtml(pageTitle(pageById(viewId)))}</span><span class="page-count num">${pageIndex() + 1}/${vis.length}</span>`
     );
 
     const b = state.activeBanner;
@@ -918,11 +1096,11 @@
       const prevScroll = bodyEl.scrollTop;
       const listEl = bodyEl.querySelector(".alerts-scroll");
       const prevListScroll = listEl ? listEl.scrollTop : 0;
-      bodyEl.dataset.page = String(state.page);
-      bodyEl.classList.toggle("is-compact", COMPACT_PAGES.has(state.page));
-      setHTML(bodyEl, PAGE_RENDERERS[state.page]());
+      bodyEl.dataset.page = custom ? "custom" : viewId;
+      bodyEl.classList.toggle("is-compact", custom || COMPACT_PAGES.has(viewId));
+      setHTML(bodyEl, custom ? renderMonitorPage() : PAGE_RENDERERS[viewId]());
       bodyEl.scrollTop = prevScroll;
-      if (state.page === ALERTS_PAGE_IDX) {
+      if (viewId === "alerts") {
         const newList = bodyEl.querySelector(".alerts-scroll");
         if (newList && newList !== listEl) newList.scrollTop = prevListScroll;
         fitAlertsToolbar();
@@ -931,10 +1109,13 @@
 
     setHTML(
       document.getElementById("page-dots"),
-      PAGES.map(
-        (name, idx) =>
-          `<button class="page-dot ${state.page === idx ? "active" : ""} ${idx === ALERTS_PAGE_IDX && state.unreadAlerts ? "has-unread" : ""}" data-action="page" data-page-idx="${idx}" title="${name}" aria-label="${name}"${state.page === idx ? ' aria-current="page"' : ""}></button>`
-      ).join("")
+      vis
+        .map((id, idx) => {
+          const name = escapeHtml(pageTitle(pageById(id)));
+          const current = state.pageId === id;
+          return `<button class="page-dot ${current ? "active" : ""} ${id === "alerts" && state.unreadAlerts ? "has-unread" : ""}" data-action="page" data-page-idx="${idx}" title="${name}" aria-label="${name}"${current ? ' aria-current="page"' : ""}></button>`;
+        })
+        .join("")
     );
   }
 
@@ -968,6 +1149,7 @@
       else wakeWithoutTimer();
     },
     banner: () => dismissBanner(true),
+    settings: () => invoke("open_settings").catch(() => {}),
 
     power: () => call("cycle_power_profile", {}, "toggles"),
     dnd: () => {
@@ -1007,6 +1189,8 @@
       refreshClaude(true);
     },
     "claude-refresh": () => refreshClaude(true),
+    "codex-refresh": () => refreshCodex(true),
+    "antigravity-refresh": () => refreshAntigravity(true),
 
     media: (el) => call("media_action", { action: el.dataset.mediaAct }, "mediaAudio"),
     mic: () => call("toggle_mic_mute", {}, "mediaAudio"),
@@ -1058,7 +1242,7 @@
     }
   }
 
-  const onPage = (idx) => () => !state.isPill && state.page === idx;
+  const onPage = (id) => () => !state.isPill && state.pageId === id;
 
   async function refreshSystem() {
     if (inFlight.has("sys")) return;
@@ -1068,7 +1252,7 @@
       state.sys = stats;
       state.cpuHistory.push(stats.cpuPercent);
       if (state.cpuHistory.length > 28) state.cpuHistory.shift();
-      if (state.isPill || state.page === 0) render();
+      if (state.isPill || onPage("system")()) render();
     } catch {
       // ignore
     } finally {
@@ -1076,34 +1260,64 @@
     }
   }
 
-  const refreshQuickToggles = () => fetchInto("get_quick_toggles", {}, "toggles", onPage(0));
-  const refreshRunningApps = () => fetchInto("get_running_apps", {}, "runningApps", onPage(1));
-  const refreshShortcuts = () => fetchInto("get_shortcuts", {}, "shortcuts", onPage(1));
-  const refreshMedia = () => fetchInto("get_media_audio", {}, "mediaAudio", onPage(3));
-  const refreshDevStatus = () => fetchInto("get_dev_status", {}, "devStatus", onPage(4));
+  const refreshQuickToggles = () => fetchInto("get_quick_toggles", {}, "toggles", onPage("system"));
+  const refreshRunningApps = () => fetchInto("get_running_apps", {}, "runningApps", onPage("shortcuts"));
+  const refreshShortcuts = () => fetchInto("get_shortcuts", {}, "shortcuts", onPage("shortcuts"));
+  const refreshMedia = () => fetchInto("get_media_audio", {}, "mediaAudio", onPage("media"));
+  const refreshDevStatus = () => fetchInto("get_dev_status", {}, "devStatus", onPage("dev"));
   const refreshClaude = (force = false) =>
-    fetchInto("get_claude_usage", { profile: state.claudeProfile, force }, "claude", () => state.isPill || state.page === 2);
+    fetchInto("get_claude_usage", { profile: state.claudeProfile, force }, "claude", () => state.isPill || onPage("claude")());
+  const refreshCodex = (force = false) =>
+    fetchInto("get_codex_usage", { force }, "codex", () => state.isPill || onPage("codex")());
+  const refreshAntigravity = (force = false) =>
+    fetchInto("get_antigravity_status", { force }, "antigravity", onPage("antigravity"));
+
+  async function refreshMetrics() {
+    const page = pageById(state.pageId);
+    if (state.isPill || !page || !page.custom || !page.widgets.length) return;
+    const shownId = page.id;
+    if (inFlight.has("metrics")) return;
+    inFlight.add("metrics");
+    try {
+      const data = await invoke("get_metrics", { ids: page.widgets, config: state.settings.monitor });
+      Object.assign(state.metrics, data);
+      if (onPage(shownId)()) render();
+    } catch {
+      // ignore
+    } finally {
+      inFlight.delete("metrics");
+    }
+  }
+
+  // Codex limits feed both its page and (optionally) the collapsed bar.
+  const codexWanted = () => visiblePages().includes("codex") || state.settings.pill.includes("codex");
 
   // Data that is only shown on one page is only fetched while that page is open.
   const PAGE_REFRESH = {
-    0: refreshQuickToggles,
-    1: () => {
+    system: refreshQuickToggles,
+    shortcuts: () => {
       refreshShortcuts(); // picks up edits to shortcuts.json when the page is opened
       refreshRunningApps();
     },
-    3: refreshMedia,
-    4: refreshDevStatus,
+    codex: refreshCodex,
+    antigravity: refreshAntigravity,
+    media: refreshMedia,
+    dev: refreshDevStatus,
   };
 
   // Tells Python what is on screen so it runs only the watchers that page needs.
   function reportView() {
-    invoke("set_view", { page: state.page, pill: state.isPill }).catch(() => {});
+    invoke("set_view", { page: state.pageId, pill: state.isPill }).catch(() => {});
   }
 
   function refreshForPage() {
     reportView();
     if (state.isPill) return;
-    const fn = PAGE_REFRESH[state.page];
+    if (isCustom(state.pageId)) {
+      refreshMetrics();
+      return;
+    }
+    const fn = PAGE_REFRESH[state.pageId];
     if (fn) fn();
   }
 
@@ -1208,7 +1422,7 @@
       if (e.key === "ArrowRight") switchPage(1);
       else if (e.key === "ArrowLeft") switchPage(-1);
       else if (e.key.toLowerCase() === "p") setPillMode(!state.isPill);
-      else if (e.key >= "1" && e.key <= String(PAGES.length)) {
+      else if (e.key >= "1" && e.key <= String(Math.min(9, visiblePages().length))) {
         if (state.isPill) setPillMode(false);
         goToPage(Number(e.key) - 1);
       }
@@ -1220,12 +1434,21 @@
     listen("hud:media", (data) => {
       if (!data) return;
       state.mediaAudio = data;
-      if (onPage(3)()) render();
+      if (onPage("media")()) render();
     });
     listen("hud:dev", (data) => {
       if (!data) return;
       state.devStatus = data;
-      if (onPage(4)()) render();
+      if (onPage("dev")()) render();
+    });
+
+    // Saved in the settings window: apply right away.
+    listen("hud:settings", (next) => {
+      if (!next) return;
+      applySettings(next, false);
+      render();
+      refreshForPage();
+      if (codexWanted()) refreshCodex();
     });
 
     listen("hud:dock-changed", (dock) => {
@@ -1265,8 +1488,10 @@
       if (darkQuery.addEventListener) darkQuery.addEventListener("change", onSystemTheme);
       else if (darkQuery.addListener) darkQuery.addListener(onSystemTheme);
     }
+    ensureVisiblePage();
     mountOuterShell();
     setupGlobalInteractions();
+    const settingsReady = loadSettings();
 
     invoke("check_gnome_bridge")
       .then((active) => {
@@ -1277,19 +1502,23 @@
 
     await invoke("set_size", state.size).catch(() => {});
     await dockWindow(state.dock);
-    await Promise.all([refreshSystem(), refreshClaude(), refreshForPage()]);
+    await settingsReady;
+    await Promise.all([refreshSystem(), refreshClaude(), codexWanted() ? refreshCodex() : null, refreshForPage()]);
     render();
     scheduleDim();
 
     every(2000, refreshSystem);
-    every(8000, () => onPage(0)() && refreshQuickToggles());
-    every(4000, () => onPage(1)() && refreshRunningApps());
-    every(5000, () => onPage(1)() && refreshShortcuts()); // cheap: re-reads only if the file changed
+    every(8000, () => onPage("system")() && refreshQuickToggles());
+    every(4000, () => onPage("shortcuts")() && refreshRunningApps());
+    every(5000, () => onPage("shortcuts")() && refreshShortcuts()); // cheap: re-reads only if the file changed
     // Media and Docker are pushed on change; these slow polls are only a safety net
     // (and are served from cache while the watchers are running).
-    every(10000, () => onPage(3)() && refreshMedia());
-    every(5000, () => onPage(4)() && refreshDevStatus());
+    every(10000, () => onPage("media")() && refreshMedia());
+    every(5000, () => onPage("dev")() && refreshDevStatus());
     every(60000, () => refreshClaude(false));
+    every(30000, () => codexWanted() && refreshCodex()); // local log read, cached in Python
+    every(15000, () => onPage("antigravity")() && refreshAntigravity());
+    every(2000, () => isCustom(state.pageId) && refreshMetrics()); // slow monitors are cached in Python
   }
 
   init();

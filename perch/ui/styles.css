@@ -326,8 +326,10 @@ svg.i {
 }
 
 .empty small {
+  max-width: 30ch;
   font-size: 11px;
   color: var(--faint);
+  text-wrap: balance;
 }
 
 .label {
@@ -625,7 +627,7 @@ svg.i {
 
 /* ---------- Page: System ---------- */
 
-.hud-body[data-page="0"] { gap: 8px; }
+.hud-body[data-page="system"] { gap: 8px; }
 
 /* Featured: memory and CPU temperature side by side, each a big number with a caption. */
 .sys-feature {
@@ -1204,7 +1206,7 @@ button.app-status:hover { background: var(--accent-soft); }
 
 /* Only the list scrolls; the filter row stays put. A stable 4px gutter sits in the body's
    right padding (margin/padding below), so list text lines up with the row above. */
-.hud-body[data-page="5"] {
+.hud-body[data-page="alerts"] {
   overflow: hidden;
 }
 
@@ -1401,3 +1403,202 @@ html.is-tall .track-title {
 
 .app-status.is-warn b { color: var(--warn); }
 .app-status.is-warn span { max-width: 100%; }
+
+/* ---------- Shared controls: switch and chips (settings window) ---------- */
+
+
+
+
+
+/* On/off switch: 3:1 against the background in both states (WCAG non-text contrast). */
+.switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 99px;
+  border: 1px solid var(--faint);
+  background: transparent;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--faint);
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch[aria-checked="true"]::after {
+  transform: translateX(12px);
+  background: var(--on-ink);
+}
+
+.switch:focus-visible { outline-offset: 2px; }
+
+
+
+
+
+
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+
+.chips .ctl.sm { max-width: 100%; }
+
+
+
+/* ---------- Page: Antigravity ---------- */
+
+.claude-head-left > .dot { align-self: center; }
+
+.week-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  height: 52px;
+  flex-shrink: 0;
+}
+
+.wb {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wb-track {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--line);
+}
+
+.wb-track > i {
+  display: block;
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent-line);
+}
+
+.wb.today .wb-track > i { background: var(--accent-vivid); }
+
+.wb > span {
+  font-size: 10px;
+  line-height: 1;
+  text-align: center;
+  color: var(--faint);
+}
+
+.wb.today > span { color: var(--ink); font-weight: 600; }
+
+/* ---------- Custom pages: monitors from the catalog (monitors.py) ---------- */
+
+.hud-body[data-page="custom"] { gap: 0; }
+
+.mon {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.mon:first-child { padding-top: 0; }
+.mon:last-child { border-bottom: none; }
+
+.mon-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mon-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.mon-value {
+  flex-shrink: 0;
+  max-width: 60%;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mon-value.warn, .mon-row .warn { color: var(--warn); }
+.mon-value.high, .mon-row .high { color: var(--danger); }
+
+.mon.is-pending .mon-value { color: var(--faint); font-weight: 500; }
+
+.mon-sub {
+  font-size: 10.5px;
+  color: var(--faint);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.mon-spark {
+  height: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mon-spark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mon-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mon-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  min-width: 0;
+}
+
+.mon-row > :first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--muted);
+}
+
+.mon-row > :last-child {
+  flex: 0 1 auto;
+  max-width: 62%;
+  text-align: right;
+}
+
