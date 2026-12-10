@@ -3,4 +3,4 @@ __pycache__/
 dist/
 build/
 *.deb
-corner_hud/BUILD
+perch/BUILD

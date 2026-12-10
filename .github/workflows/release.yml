@@ -24,14 +24,14 @@ jobs:
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: corner-hud-deb
-          path: dist/corner-hud_*.deb
+          name: perch-deb
+          path: dist/perch_*.deb
 
       - name: Create GitHub Release (on tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/corner-hud_*.deb
+          files: dist/perch_*.deb
           generate_release_notes: true
 
       - name: Update APT repository on gh-pages
@@ -41,7 +41,7 @@ jobs:
           # dpkg-dev: dpkg-scanpackages · apt-utils: apt-ftparchive (not always preinstalled on runners)
           sudo apt-get install -y dpkg-dev apt-utils
           mkdir -p apt-repo/pool/main
-          cp dist/corner-hud_*.deb apt-repo/pool/main/
+          cp dist/perch_*.deb apt-repo/pool/main/
           cd apt-repo
           dpkg-scanpackages --multiversion pool/ > Packages
           gzip -k -f Packages

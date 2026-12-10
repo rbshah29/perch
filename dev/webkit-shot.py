@@ -3,7 +3,7 @@
 import os
 import sys
 
-# Same environment the HUD itself runs with (see corner_hud/app.py).
+# Same environment the HUD itself runs with (see perch/app.py).
 os.environ.setdefault("GDK_BACKEND", "x11")
 os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")

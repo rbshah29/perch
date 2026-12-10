@@ -68,7 +68,7 @@ class NotificationMonitor:
                 "appName": "Google Chrome",
                 "category": "chrome",
                 "summary": "GitHub · PR #142 Ready",
-                "body": "All CI checks passed on feat/corner-hud",
+                "body": "All CI checks passed on feat/perch",
                 "timestampMs": now_ms,
             }
         return {

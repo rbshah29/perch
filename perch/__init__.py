@@ -1,6 +1,6 @@
-"""Corner HUD - Lightweight Linux GTK3/WebKit2GTK corner & edge HUD widget."""
+"""Perch - Lightweight Linux GTK3/WebKit2GTK corner & edge HUD widget."""
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 
 def build_revision() -> str:

@@ -12,8 +12,8 @@ from typing import Callable, Optional
 def socket_path() -> Path:
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
     if runtime_dir:
-        return Path(runtime_dir) / "corner-hud.sock"
-    return Path(f"/tmp/corner-hud-{os.getuid()}.sock")
+        return Path(runtime_dir) / "perch.sock"
+    return Path(f"/tmp/perch-{os.getuid()}.sock")
 
 
 def send_command(cmd: str) -> bool:

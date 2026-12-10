@@ -1,4 +1,4 @@
-"""Shortcut definitions: built-in defaults plus ~/.config/corner-hud/shortcuts.json.
+"""Shortcut definitions: built-in defaults plus ~/.config/perch/shortcuts.json.
 
 One place describes each app: how it looks in the grid (name, icon), how to tell it is running
 (process names / command-line fragments), how to find its window (WM class / title), and how
@@ -30,7 +30,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "corner-hud" / "shortcuts.json"
+CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "perch" / "shortcuts.json"
 
 # Icons the UI draws; anything else falls back to "app".
 ICONS = (
@@ -304,7 +304,7 @@ def get_shortcuts_for_ui() -> dict:
 
 
 def write_default_config() -> int:
-    """`corner-hud --init-shortcuts`: write an editable starting file (never overwrites)."""
+    """`perch --init-shortcuts`: write an editable starting file (never overwrites)."""
     if CONFIG_PATH.exists():
         print(f"{CONFIG_PATH} already exists; edit it directly.")
         return 1

@@ -1,7 +1,7 @@
 .PHONY: run deb install-deb install uninstall clean
 
 run:
-	@./corner-hud
+	@./bin/perch
 
 deb:
 	@./packaging/build-deb.sh

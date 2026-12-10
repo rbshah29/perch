@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Executable wrapper for Corner HUD (works from source repo or /usr/bin/corner-hud)."""
+"""Perch launcher: runs from a source checkout (bin/perch), ~/.local/bin/perch or /usr/bin/perch."""
 
 import os
 import sys
 from pathlib import Path
 
-# Support both running directly from git checkout and installed /usr/lib/corner-hud
+# The `perch` package lives next to bin/ in a checkout, or in ~/.local/lib/perch or /usr/lib/perch.
 here = Path(__file__).resolve().parent
 # Order is priority: a source checkout next to this script wins over installed copies.
 # (Inserting each at index 0 would reverse that and silently run a stale install.)
 found = [
     str(c)
-    for c in (here, Path.home() / ".local/lib/corner-hud", Path("/usr/lib/corner-hud"))
-    if (c / "corner_hud").is_dir()
+    for c in (here.parent, Path.home() / ".local/lib/perch", Path("/usr/lib/perch"))
+    if (c / "perch").is_dir()
 ]
 # Python already puts the script's own folder first; drop duplicates so our order holds.
 sys.path[:] = found + [p for p in sys.path if p not in found]
 
-from corner_hud.__main__ import main
+from perch.__main__ import main
 
 if __name__ == "__main__":
     sys.exit(main())

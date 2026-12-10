@@ -387,7 +387,7 @@
 
   const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
 
-  // Shortcuts come from Python (built-ins or ~/.config/corner-hud/shortcuts.json).
+  // Shortcuts come from Python (built-ins or ~/.config/perch/shortcuts.json).
   // This list is only what shows before the first reply arrives.
   const DEFAULT_SHORTCUTS = [
     { id: "slack", name: "Slack", icon: "slack" },
@@ -507,7 +507,7 @@
     }
 
     if (list.length === 0) {
-      return `<div class="empty">No shortcuts configured<small>Run <b>corner-hud --init-shortcuts</b> to create shortcuts.json</small></div>`;
+      return `<div class="empty">No shortcuts configured<small>Run <b>perch --init-shortcuts</b> to create shortcuts.json</small></div>`;
     }
     return `<div class="apps-grid">${tiles}${status}</div>`;
   }

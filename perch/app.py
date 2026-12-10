@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import sys
 import threading
@@ -12,7 +13,7 @@ from typing import Any, Optional
 
 # Must be set BEFORE importing GTK so XWayland gives always-on-top, rounded
 # transparency, and edge snapping out of the box on Ubuntu GNOME Wayland.
-if os.environ.get("CORNER_HUD_WAYLAND", "0") != "1":
+if os.environ.get("PERCH_WAYLAND", "0") != "1":
     os.environ.setdefault("GDK_BACKEND", "x11")
 os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 
@@ -54,15 +55,25 @@ MEDIA_PAGE = 3
 DEV_PAGE = 4
 
 
+def _migrate_from_corner_hud(data_dir: Path) -> None:
+    """Perch used to be called Corner HUD: carry over saved settings (theme, dock, size) once."""
+    old = Path.home() / ".local/share/corner-hud/webdata"
+    if old.is_dir() and not data_dir.exists():
+        try:
+            shutil.copytree(old, data_dir)
+        except OSError:
+            pass
+
+
 def _clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
-class CornerHudWindow(Gtk.Window):
+class PerchWindow(Gtk.Window):
     def __init__(self) -> None:
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
-        self.set_title("Corner HUD")
-        self.set_wmclass("corner-hud", "Corner HUD")
+        self.set_title("Perch")
+        self.set_wmclass("perch", "Perch")
         self.set_decorated(False)
         self.set_resizable(True)
         self.set_keep_above(True)
@@ -95,8 +106,9 @@ class CornerHudWindow(Gtk.Window):
         self.resize(MIN_W, MIN_H)
 
         # Persistent WebKit storage (keeps localStorage dock/size/ghost/profile settings)
-        data_dir = Path.home() / ".local/share/corner-hud/webdata"
-        cache_dir = Path.home() / ".cache/corner-hud/webcache"
+        data_dir = Path.home() / ".local/share/perch/webdata"
+        cache_dir = Path.home() / ".cache/perch/webcache"
+        _migrate_from_corner_hud(data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -599,7 +611,7 @@ class CornerHudWindow(Gtk.Window):
 
 
 def run_gui() -> int:
-    win = CornerHudWindow()
+    win = PerchWindow()
 
     def _sig_quit(*_args: Any) -> bool:
         win.destroy()

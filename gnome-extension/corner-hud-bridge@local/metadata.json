@@ -1,7 +1,0 @@
-{
-  "uuid": "corner-hud-bridge@local",
-  "name": "Corner HUD Wayland Bridge",
-  "description": "Enables native Wayland Focus-or-Launch, Always-on-Top, and Snap-to-Corners for Corner HUD on Ubuntu GNOME.",
-  "shell-version": ["45", "46", "47", "48", "49", "50"],
-  "version": 1
-}

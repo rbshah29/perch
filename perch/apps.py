@@ -21,9 +21,9 @@ def _run_gdbus(method: str, *extra_args: str) -> Tuple[bool, str]:
                 "--dest",
                 "org.gnome.Shell",
                 "--object-path",
-                "/org/cornerhud/WindowBridge",
+                "/org/perch/WindowBridge",
                 "--method",
-                f"org.cornerhud.WindowBridge.{method}",
+                f"org.perch.WindowBridge.{method}",
                 *extra_args,
             ],
             capture_output=True,
@@ -42,7 +42,7 @@ def is_gnome_bridge_active() -> bool:
 
 
 def pin_window_via_gnome_bridge() -> None:
-    _run_gdbus("PinHud", "Corner HUD")
+    _run_gdbus("PinHud", "Perch")
 
 
 def dock_window_via_gnome_bridge(
@@ -50,7 +50,7 @@ def dock_window_via_gnome_bridge(
 ) -> bool:
     xr = max(0.0, min(1.0, float(x_ratio)))
     yr = max(0.0, min(1.0, float(y_ratio)))
-    ok, out = _run_gdbus("DockHud", "Corner HUD", edge, f"{xr:.4f}", f"{yr:.4f}", str(int(margin)))
+    ok, out = _run_gdbus("DockHud", "Perch", edge, f"{xr:.4f}", f"{yr:.4f}", str(int(margin)))
     return ok and "true" in out
 
 
@@ -85,7 +85,7 @@ def _try_wmctrl_focus(wm_patterns: List[str], title_patterns: List[str]) -> bool
         wm_class = parts[2].lower()
         title = " ".join(parts[4:]).lower()
 
-        if title == "corner hud" or "corner-hud" in wm_class:
+        if title == "perch" or "perch" in wm_class:
             continue
 
         if any(p in wm_class for p in wm_patterns):
@@ -177,9 +177,9 @@ def focus_or_launch(app_id: str) -> str:
 def find_gnome_extension_source() -> Optional[Path]:
     pkg_root = Path(__file__).resolve().parent.parent
     candidates = [
-        pkg_root / "gnome-extension" / "corner-hud-bridge@local",
-        Path("/usr/share/corner-hud/gnome-extension/corner-hud-bridge@local"),
-        Path.home() / ".local/share/corner-hud/gnome-extension/corner-hud-bridge@local",
+        pkg_root / "gnome-extension" / "perch-bridge@local",
+        Path("/usr/share/perch/gnome-extension/perch-bridge@local"),
+        Path.home() / ".local/share/perch/gnome-extension/perch-bridge@local",
     ]
     for path in candidates:
         if (path / "extension.js").is_file() and (path / "metadata.json").is_file():
@@ -190,10 +190,10 @@ def find_gnome_extension_source() -> Optional[Path]:
 def install_gnome_bridge() -> int:
     src = find_gnome_extension_source()
     if src is None:
-        print("Error: Could not find corner-hud-bridge@local extension files.")
+        print("Error: Could not find perch-bridge@local extension files.")
         return 1
 
-    ext_uuid = "corner-hud-bridge@local"
+    ext_uuid = "perch-bridge@local"
     dest = Path.home() / ".local/share/gnome-shell/extensions" / ext_uuid
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
@@ -220,7 +220,7 @@ def install_gnome_bridge() -> int:
 
 def set_autostart(enabled: bool) -> int:
     autostart_dir = Path.home() / ".config/autostart"
-    desktop_file = autostart_dir / "corner-hud.desktop"
+    desktop_file = autostart_dir / "perch.desktop"
     if not enabled:
         if desktop_file.exists():
             desktop_file.unlink()
@@ -229,8 +229,8 @@ def set_autostart(enabled: bool) -> int:
             print("Autostart entry was not present.")
         return 0
 
-    exec_cmd = shutil.which("corner-hud") or str(
-        Path(__file__).resolve().parent.parent / "corner-hud"
+    exec_cmd = shutil.which("perch") or str(
+        Path(__file__).resolve().parent.parent / "bin" / "perch"
     )
     autostart_dir.mkdir(parents=True, exist_ok=True)
     desktop_file.write_text(
@@ -238,10 +238,10 @@ def set_autostart(enabled: bool) -> int:
             [
                 "[Desktop Entry]",
                 "Type=Application",
-                "Name=Corner HUD",
+                "Name=Perch",
                 "Comment=Always-on-top Linux corner & edge HUD widget",
                 f"Exec={exec_cmd}",
-                "Icon=corner-hud",
+                "Icon=perch",
                 "Terminal=false",
                 "X-GNOME-Autostart-enabled=true",
                 "",
@@ -254,7 +254,7 @@ def set_autostart(enabled: bool) -> int:
 
 
 def debug_focus() -> int:
-    ext_dir = Path.home() / ".local/share/gnome-shell/extensions/corner-hud-bridge@local"
+    ext_dir = Path.home() / ".local/share/gnome-shell/extensions/perch-bridge@local"
     bridge_ok = is_gnome_bridge_active()
     print(f"XDG_SESSION_TYPE    : {os.environ.get('XDG_SESSION_TYPE', '(unset)')}")
     print(f"XDG_CURRENT_DESKTOP : {os.environ.get('XDG_CURRENT_DESKTOP', '(unset)')}")
@@ -267,8 +267,8 @@ def debug_focus() -> int:
         print(" ", out.strip() if ok else "(failed)")
     else:
         print("\nTip: On Ubuntu GNOME Wayland, native Wayland windows are hidden from wmctrl.")
-        print("Run `corner-hud --install-bridge`, log out/in once, then run:")
-        print("  gnome-extensions enable corner-hud-bridge@local")
+        print("Run `perch --install-bridge`, log out/in once, then run:")
+        print("  gnome-extensions enable perch-bridge@local")
 
     print("\nwmctrl -lx windows (XWayland only):")
     if shutil.which("wmctrl"):

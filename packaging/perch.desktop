@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Corner HUD
+Name=Perch
 GenericName=Desktop HUD
 Comment=Always-on-top Linux corner & edge HUD widget (CPU/RAM, Shortcuts, Claude CLI, Alerts)
-Exec=corner-hud
-Icon=corner-hud
+Exec=perch
+Icon=perch
 Terminal=false
 Categories=Utility;System;Monitor;
 Keywords=hud;widget;monitor;cpu;ram;shortcuts;claude;
 StartupNotify=false
-StartupWMClass=corner-hud
+StartupWMClass=perch

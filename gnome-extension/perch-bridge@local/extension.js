@@ -4,7 +4,7 @@ import * as Main from "resource:///org/gnome/shell/ui/main.js";
 
 const DBUS_IFACE = `
 <node>
-  <interface name="org.cornerhud.WindowBridge">
+  <interface name="org.perch.WindowBridge">
     <method name="Ping">
       <arg type="s" direction="out" name="reply"/>
     </method>
@@ -31,18 +31,18 @@ const DBUS_IFACE = `
 </node>
 `;
 
-export default class CornerHudBridgeExtension extends Extension {
+export default class PerchBridgeExtension extends Extension {
   enable() {
     this._dbus = Gio.DBusExportedObject.wrapJSObject(DBUS_IFACE, this);
-    this._dbus.export(Gio.DBus.session, "/org/cornerhud/WindowBridge");
+    this._dbus.export(Gio.DBus.session, "/org/perch/WindowBridge");
 
-    // Automatically keep Corner HUD above all windows & visible on all workspaces
+    // Automatically keep Perch above all windows & visible on all workspaces
     this._windowCreatedId = global.display.connect(
       "window-created",
       (_display, metaWindow) => {
         if (!metaWindow) return;
         const title = (metaWindow.get_title() || "").toLowerCase();
-        if (title === "corner hud") {
+        if (title === "perch") {
           metaWindow.make_above();
           metaWindow.stick();
         }
@@ -91,8 +91,8 @@ export default class CornerHudBridgeExtension extends Extension {
       const gtkAppId = (win.get_gtk_application_id() || "").toLowerCase();
       const title = (win.get_title() || "").toLowerCase();
 
-      // Never match Corner HUD itself
-      if (title === "corner hud" || wmClass.includes("corner-hud")) continue;
+      // Never match Perch itself
+      if (title === "perch" || wmClass.includes("perch")) continue;
 
       const classMatch = needles.some(
         (n) => wmClass.includes(n) || wmInst.includes(n) || gtkAppId.includes(n)
