@@ -342,8 +342,10 @@
   // Each gesture locks to one axis from its first few pixels, so a slightly diagonal vertical
   // scroll never flips pages. A horizontal gesture moves the page under the finger and commits
   // once it travels COMMIT_PX, at most one page per gesture; short swipes spring back.
-  // Mouse-wheel notches over the footer step one page each, with a short cooldown.
-  // Elements that scroll sideways on their own (e.g. the Alerts filter row) keep their scroll.
+  // Mouse-wheel notches over the footer step one page each, with a short cooldown, and so do
+  // notches over a page that has nothing to scroll. Elements that scroll on their own (the
+  // Alerts list, the filter row) keep their scroll. With a mouse, the page can also be dragged
+  // sideways like a swipe (see pageDrag below).
 
   const SWIPE = { axisPx: 8, commitPx: 90, idleMs: 200, notchCooldownMs: 260, maxDrag: 48 };
   let gesture = null;
@@ -376,6 +378,25 @@
     return false;
   }
 
+  function canScrollVertically(el) {
+    for (let n = el; n && n !== root && n.nodeType === 1; n = n.parentElement) {
+      if (n.scrollHeight <= n.clientHeight + 1) continue;
+      const oy = getComputedStyle(n).overflowY;
+      if (oy === "auto" || oy === "scroll") return true;
+    }
+    return false;
+  }
+
+  // Real wheel clicks: WebKit reports 120 per tick in wheelDelta, or line/page units; some mice
+  // only show up as whole-number pixel steps. Touchpads send small, usually fractional deltas.
+  function looksLikeMouseWheel(e, delta) {
+    if (e.deltaMode !== 0) return true;
+    const wx = e.wheelDeltaX || 0;
+    const wy = e.wheelDeltaY || 0;
+    if ((wx || wy) && wx % 120 === 0 && wy % 120 === 0) return true;
+    return Math.abs(delta) >= 30 && Number.isInteger(delta);
+  }
+
   function endGesture() {
     if (gesture && !gesture.committed && gesture.axis === "x") {
       const bodyEl = document.getElementById("hud-body");
@@ -406,18 +427,27 @@
     g.dy += dy;
 
     if (!g.axis) {
-      if (Math.hypot(g.dx, g.dy) < SWIPE.axisPx && !onFooter) return;
+      const wheelish = looksLikeMouseWheel(e, Math.abs(dx) > Math.abs(dy) ? dx : dy);
+      if (Math.hypot(g.dx, g.dy) < SWIPE.axisPx && !onFooter && !wheelish) return;
       g.axis = Math.abs(g.dx) > Math.abs(g.dy) * 1.3 ? "x" : "y";
       if (g.axis === "x" && !onFooter && canScrollSideways(e.target, Math.sign(g.dx))) g.axis = "native";
+      // A mouse wheel over a page with nothing to scroll pages instead of doing nothing.
+      if (g.axis === "y" && wheelish && !canScrollVertically(e.target)) {
+        g.axis = "x";
+        g.wheelY = true;
+        g.kind = "wheel";
+      }
     }
     if (g.axis !== "x") return; // vertical: scroll the page; "native": let that element scroll
     e.preventDefault();
+    if (g.wheelY) dx = dy;
 
     // A mouse wheel sends whole steps (WebKitGTK: about 40px, or line/page units); a touchpad
     // sends many small, often fractional ones. A spinning wheel steps once per cooldown; touchpad
     // momentum after a commit is ignored because it is small and the gesture is already used.
-    if (!g.kind) g.kind = e.deltaMode !== 0 || (Math.abs(dx) >= 30 && Number.isInteger(dx)) ? "wheel" : "touchpad";
+    if (!g.kind) g.kind = looksLikeMouseWheel(e, dx) ? "wheel" : "touchpad";
     if (g.kind === "wheel") {
+      if (!dx) return;
       const now = Date.now();
       if (now - lastNotchMs >= SWIPE.notchCooldownMs) {
         lastNotchMs = now;
@@ -432,6 +462,56 @@
       return;
     }
     dragBody(g.dx);
+  }
+
+  // Mouse drag on the page body: same feel as a touchpad swipe. Clicks still work: a press only
+  // becomes a drag once it moves sideways, and the click that ends a drag is swallowed.
+  const DRAG = { axisPx: 8, commitPx: 60, flickPx: 24, flickMs: 260 };
+  let pageDrag = null;
+
+  function startPageDrag(e) {
+    if (state.isPill || e.target.closest("input, textarea, select")) return;
+    pageDrag = { x: e.screenX, y: e.screenY, t: Date.now(), axis: null, dx: 0 };
+  }
+
+  function movePageDrag(e) {
+    const d = pageDrag;
+    const dx = e.screenX - d.x;
+    const dy = e.screenY - d.y;
+    if (!d.axis) {
+      if (Math.hypot(dx, dy) < DRAG.axisPx) return;
+      d.axis = Math.abs(dx) > Math.abs(dy) * 1.3 ? "x" : "y";
+      if (d.axis !== "x") {
+        pageDrag = null; // vertical press-and-move: leave it alone
+        return;
+      }
+      d.t = Date.now();
+      document.documentElement.classList.add("is-page-dragging");
+    }
+    d.dx = dx;
+    dragBody(-dx);
+  }
+
+  function endPageDrag() {
+    const d = pageDrag;
+    pageDrag = null;
+    if (!d || d.axis !== "x") return;
+    document.documentElement.classList.remove("is-page-dragging");
+    // Swallow the click this release would fire on whatever is under the pointer.
+    const swallow = (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+    };
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+
+    const quick = Date.now() - d.t < DRAG.flickMs;
+    if (Math.abs(d.dx) >= DRAG.commitPx || (quick && Math.abs(d.dx) >= DRAG.flickPx)) {
+      switchPage(d.dx < 0 ? 1 : -1); // drag left = next page, like a swipe
+    } else {
+      const bodyEl = document.getElementById("hud-body");
+      if (bodyEl) resetBodyOffset(bodyEl, true);
+    }
   }
 
   // ---------- Notifications & Shortcuts ----------
@@ -1124,7 +1204,7 @@
         </header>
         <div id="banner-slot"></div>
         <main class="hud-body" id="hud-body"></main>
-        <footer class="hud-footer" title="Scroll here to switch pages">
+        <footer class="hud-footer" title="Scroll here, or drag the page sideways, to switch pages">
           <div class="page-dots" id="page-dots"></div>
           <div class="footer-hint">Scroll to switch</div>
           <div class="resize-edge-bottom" id="resize-edge-bottom" title="Drag to resize"></div>
@@ -1458,6 +1538,8 @@
         resizeOrigin = { x: e.screenX, y: e.screenY, edge: "s" };
       } else if (e.target.closest("#drag-handle") && !e.target.closest("button, [data-action]")) {
         dragOrigin = { x: e.screenX, y: e.screenY };
+      } else if (e.target.closest("#hud-body")) {
+        startPageDrag(e);
       }
     });
 
@@ -1479,6 +1561,11 @@
 
     window.addEventListener("mousemove", (e) => {
       markActivity();
+      if (pageDrag) {
+        if (e.buttons & 1) movePageDrag(e);
+        else endPageDrag(); // button released outside the window
+        return;
+      }
       if (resizeOrigin) {
         if (Math.abs(e.screenX - resizeOrigin.x) >= 3 || Math.abs(e.screenY - resizeOrigin.y) >= 3) {
           const edge = resizeOrigin.edge || "se";
@@ -1497,7 +1584,9 @@
     window.addEventListener("mouseup", () => {
       dragOrigin = null;
       resizeOrigin = null;
+      if (pageDrag) endPageDrag();
     });
+    window.addEventListener("blur", () => pageDrag && endPageDrag());
 
     window.addEventListener("mouseenter", markActivity);
     window.addEventListener("mousedown", markActivity);

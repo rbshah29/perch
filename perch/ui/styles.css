@@ -1622,3 +1622,6 @@ html.is-tall .track-title {
   from { transform: translateX(-24px); opacity: 0.35; }
   to { transform: none; opacity: 1; }
 }
+
+html.is-page-dragging,
+html.is-page-dragging * { cursor: grabbing !important; }
