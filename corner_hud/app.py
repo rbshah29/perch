@@ -555,8 +555,6 @@ class CornerHudWindow(Gtk.Window):
                 res = toggles.get_quick_toggles()
             elif cmd == "cycle_power_profile":
                 res = toggles.cycle_power_profile()
-            elif cmd == "toggle_vpn":
-                res = toggles.toggle_vpn()
             elif cmd == "get_media_audio":
                 res = media.get_media_and_audio_cached(self._media_watched())
             elif cmd == "media_action":

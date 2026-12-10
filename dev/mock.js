@@ -19,7 +19,6 @@
     }),
     get_quick_toggles: () => ({
       powerProfile: "balanced", batteryPercent: 82, batteryCharging: false,
-      netActive: true, netLabel: "Tailscale", netDetail: "Tailscale connected",
     }),
     get_running_apps: () => ({ slack: true, vscode: true }),
     get_shortcuts: () => ({
@@ -71,7 +70,6 @@
     }),
     get_quick_toggles: () => ({
       powerProfile: "power-saver", batteryPercent: 100, batteryCharging: true,
-      netActive: true, netLabel: "wg-corp-office-frankfurt-02", netDetail: `WireGuard ${LONG}`,
     }),
     get_running_apps: () => ({ slack: true, x1: true }),
     get_shortcuts: () => ({
@@ -128,7 +126,7 @@
 
   const empty = {
     ...normal,
-    get_quick_toggles: () => ({ powerProfile: null, batteryPercent: null, netActive: false, netLabel: "VPN", netDetail: "No VPN" }),
+    get_quick_toggles: () => ({ powerProfile: null, batteryPercent: null }),
     get_running_apps: () => ({}),
     get_shortcuts: () => ({ shortcuts: [], error: null }),
     get_claude_usage: () => ({ subscription: null, activeModel: null, activeProfile: null, availableProfiles: [], session: null, week: null, error: "Not signed in" }),

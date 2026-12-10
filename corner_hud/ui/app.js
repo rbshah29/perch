@@ -432,9 +432,6 @@
       t && t.batteryPercent !== null && t.batteryPercent !== undefined
         ? ` · <span class="num">${t.batteryPercent}%</span>${t.batteryCharging ? "+" : ""}`
         : "";
-    const netActive = Boolean(t && t.netActive);
-    const netLabel = t ? t.netLabel : "VPN";
-    const netDetail = t ? t.netDetail : "Checking VPN / Tailscale";
     const cpuMeta = [`${s.cpuCores} cores`, s.cpuTempC !== null ? `${Math.round(s.cpuTempC)}°C` : ""]
       .filter(Boolean)
       .join(" · ");
@@ -466,9 +463,6 @@
       <div class="toggles">
         <button class="ctl" data-action="power" title="Switch power profile">
           <span class="ctl-label">${escapeHtml(profName)}${battery}</span>
-        </button>
-        <button class="ctl ${netActive ? "on" : ""}" data-action="vpn" title="${escapeHtml(netLabel)} · ${escapeHtml(netDetail)}">
-          <span class="dot ${netActive ? "up" : ""}"></span><span class="ctl-label">${escapeHtml(netLabel)}</span>
         </button>
         <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">
           <span class="ctl-label">${state.dnd ? "Silenced" : "Focus"}</span>
@@ -939,7 +933,6 @@
     banner: () => dismissBanner(true),
 
     power: () => call("cycle_power_profile", {}, "toggles"),
-    vpn: () => call("toggle_vpn", {}, "toggles"),
     dnd: () => {
       state.dnd = !state.dnd;
       render();
