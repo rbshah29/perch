@@ -163,6 +163,23 @@
           summary: scenario === "stress" ? `Build failed: ${LONG}` : "Build finished",
           body: scenario === "stress" ? `https://ci.example.com/pipelines/${LONG}/jobs/${LONG}` : "All checks passed", timestampMs: now },
       ];
+      const alerts = q.get("alerts"); // 0 | 1 | 50 | long : overrides the default pair
+      const sample = (i) => ({
+        category: i % 2 ? "chrome" : "slack", appName: i % 2 ? "Chrome" : "Slack",
+        summary: `Message ${i + 1} in #team-channel`, body: i % 3 ? "Short preview text" : "", timestampMs: now - i * 60000,
+      });
+      const longNotes = [
+        { category: "slack", appName: "Slack — Acme Corporation International Workspace (EU)",
+          summary: "Alexandria Konstantinopoulou-Wellington in #platform-infrastructure-incident-response",
+          body: "Heads up: the deploy pipeline is failing again on the integration tests. Can someone from the platform team take a look before the release cut this afternoon? I've attached the logs and a link to the run.",
+          timestampMs: now - 30000 },
+        { category: "chrome", appName: "Chrome", summary: `Build failed: ${LONG}`,
+          body: `https://ci.example.com/pipelines/${LONG}/jobs/${LONG}`, timestampMs: now },
+      ];
+      if (alerts === "0") notes.length = 0;
+      else if (alerts === "1") notes.splice(0, notes.length, sample(0));
+      else if (alerts === "50") notes.splice(0, notes.length, ...Array.from({ length: 50 }, (_, i) => sample(49 - i)));
+      else if (alerts === "long") notes.splice(0, notes.length, ...longNotes);
       for (const n of notes) window.__hudEmit("hud:notification", n);
       const banner = document.querySelector('[data-action="banner"]');
       if (q.get("banner") !== "1" && banner) banner.click(); // keep them in the list, drop the banner

@@ -708,7 +708,8 @@
           <div class="alert-item" role="button" tabindex="0" data-action="focus-alert" data-alert-cat="${escapeHtml(n.category)}"
             title="${escapeHtml(`${n.appName}: ${n.summary}${n.body ? `\n${n.body}` : ""}`)}">
             <div class="alert-item-top">
-              <span class="alert-item-title"><span>${escapeHtml(n.appName)}</span>${escapeHtml(n.summary)}</span>
+              <span class="alert-item-app">${escapeHtml(n.appName)}</span>
+              <span class="alert-item-title">${escapeHtml(n.summary)}</span>
               <span class="alert-item-time num">${fmtTimeShort(n.timestampMs)}</span>
             </div>
             ${n.body ? `<div class="alert-item-body">${escapeHtml(n.body)}</div>` : ""}
@@ -717,18 +718,35 @@
           .join("")}</div>`
       : `<div class="empty">No notifications yet<small>Slack and Chrome messages will appear here</small></div>`;
 
+    // Labels never wrap or clip: fitAlertsToolbar() steps down to a short label, then to icons,
+    // and only if even that doesn't fit does the row scroll sideways (scrollbar hidden).
     return `
-      <div class="toolbar">
-        <div class="segmented">
-          <button class="${!state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="0" aria-pressed="${!state.filterAllAlerts}">Slack &amp; Chrome</button>
-          <button class="${state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="1" aria-pressed="${state.filterAllAlerts}">All</button>
+      <div class="toolbar" id="alerts-toolbar">
+        <div class="segmented" role="group" aria-label="Which notifications to show">
+          <button class="${!state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="0" aria-pressed="${!state.filterAllAlerts}"
+            title="Show Slack and Chrome notifications only" aria-label="Slack and Chrome"><span class="lbl-long">Slack &amp; Chrome</span><span class="lbl-short">Slack+Chrome</span><span class="lbl-icon">${icon("slack")}${icon("chrome")}</span></button>
+          <button class="${state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="1" aria-pressed="${state.filterAllAlerts}"
+            title="Show notifications from every app">All</button>
         </div>
         <div class="toolbar-right">
-          <button class="ctl sm ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">${state.dnd ? "Silenced" : "Focus"}</button>
-          <button class="ctl sm" data-action="test-glow" title="Send a sample notification">Test</button>
+          <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">${state.dnd ? "Silenced" : "Focus"}</button>
+          <button class="ctl" data-action="test-glow" title="Send a sample notification">Test</button>
         </div>
       </div>
-      ${listHtml}`;
+      <div class="alerts-scroll">${listHtml}</div>`;
+  }
+
+  const TOOLBAR_FIT_STEPS = ["fit-short", "fit-icons"];
+
+  function fitAlertsToolbar() {
+    const bar = document.getElementById("alerts-toolbar");
+    if (!bar) return;
+    bar.classList.remove(...TOOLBAR_FIT_STEPS);
+    for (const step of TOOLBAR_FIT_STEPS) {
+      if (bar.scrollWidth <= bar.clientWidth + 1) return;
+      bar.classList.remove(...TOOLBAR_FIT_STEPS);
+      bar.classList.add(step);
+    }
   }
 
   const PAGE_RENDERERS = [
@@ -886,10 +904,17 @@
     const bodyEl = document.getElementById("hud-body");
     if (bodyEl) {
       const prevScroll = bodyEl.scrollTop;
+      const listEl = bodyEl.querySelector(".alerts-scroll");
+      const prevListScroll = listEl ? listEl.scrollTop : 0;
       bodyEl.dataset.page = String(state.page);
       bodyEl.classList.toggle("is-compact", COMPACT_PAGES.has(state.page));
       setHTML(bodyEl, PAGE_RENDERERS[state.page]());
       bodyEl.scrollTop = prevScroll;
+      if (state.page === ALERTS_PAGE_IDX) {
+        const newList = bodyEl.querySelector(".alerts-scroll");
+        if (newList && newList !== listEl) newList.scrollTop = prevListScroll;
+        fitAlertsToolbar();
+      }
     }
 
     setHTML(
@@ -1217,7 +1242,10 @@
   async function init() {
     applyTheme();
     syncHeightTier();
-    window.addEventListener("resize", syncHeightTier);
+    window.addEventListener("resize", () => {
+      syncHeightTier();
+      fitAlertsToolbar();
+    });
     if (darkQuery) {
       const onSystemTheme = () => {
         if (!localStorage.getItem("hud.theme")) applyTheme();
