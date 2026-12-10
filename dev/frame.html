@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Dev-only: hosts stress.html in an iframe of exact HUD window size (?w=344&h=244&...rest). -->
+<html><head><meta charset="UTF-8"><style>
+  html, body { margin: 0; background: #9ca3af; }
+  iframe { border: 0; display: block; background: transparent; }
+</style></head>
+<body>
+<iframe id="f"></iframe>
+<pre id="overflow-report"></pre>
+<script>
+  const q = new URLSearchParams(location.search);
+  const f = document.getElementById("f");
+  f.width = q.get("w") || 344; f.height = q.get("h") || 244;
+  q.delete("w"); q.delete("h");
+  f.src = "stress.html?" + q.toString();
+  addEventListener("message", (e) => { document.getElementById("overflow-report").textContent = e.data; });
+</script>
+</body></html>

@@ -458,17 +458,21 @@
       </div>
 
       <div class="stats">
-        <div class="stat"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>
-        <div class="stat"><span class="label">Swap</span><b class="num">${s.swapUsedGb.toFixed(1)} GB</b></div>
-        <div class="stat"><span class="label">Up</span><b class="num">${fmtUptime(s.uptimeSecs)}</b></div>
+        <div class="stat" title="Load average (1 min): ${s.load1m.toFixed(2)}"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>
+        <div class="stat" title="Swap used: ${s.swapUsedGb.toFixed(1)} GB"><span class="label">Swap</span><b class="num">${s.swapUsedGb.toFixed(1)} GB</b></div>
+        <div class="stat" title="Uptime: ${fmtUptime(s.uptimeSecs)}"><span class="label">Up</span><b class="num">${fmtUptime(s.uptimeSecs)}</b></div>
       </div>
 
       <div class="toggles">
-        <button class="ctl" data-action="power" title="Switch power profile">${escapeHtml(profName)}${battery}</button>
-        <button class="ctl ${netActive ? "on" : ""}" data-action="vpn" title="${escapeHtml(netDetail)}">
-          <span class="dot ${netActive ? "up" : ""}"></span>${escapeHtml(netLabel)}
+        <button class="ctl" data-action="power" title="Switch power profile">
+          <span class="ctl-label">${escapeHtml(profName)}${battery}</span>
         </button>
-        <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes">${state.dnd ? "Silenced" : "Focus"}</button>
+        <button class="ctl ${netActive ? "on" : ""}" data-action="vpn" title="${escapeHtml(netLabel)} · ${escapeHtml(netDetail)}">
+          <span class="dot ${netActive ? "up" : ""}"></span><span class="ctl-label">${escapeHtml(netLabel)}</span>
+        </button>
+        <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">
+          <span class="ctl-label">${state.dnd ? "Silenced" : "Focus"}</span>
+        </button>
       </div>`;
   }
 
@@ -496,6 +500,9 @@
       status = `<button class="app-status" data-action="install-bridge" title="Install the GNOME bridge so Wayland windows can be focused"><b>Enable focus</b><span>Install bridge</span></button>`;
     }
 
+    if (list.length === 0) {
+      return `<div class="empty">No shortcuts configured<small>Run <b>corner-hud --init-shortcuts</b> to create shortcuts.json</small></div>`;
+    }
     return `<div class="apps-grid">${tiles}${status}</div>`;
   }
 
@@ -524,13 +531,13 @@
     const multi = c.availableProfiles && c.availableProfiles.length > 1;
     const right = `
       <div class="claude-head-right">
-        <button class="ctl sm" data-action="claude-profile" ${multi ? 'title="Switch profile"' : "disabled"}>${escapeHtml(c.activeProfile || "default")}</button>
-        <button class="icon-btn" data-action="claude-refresh" title="${c.updatedAtMs ? `Updated ${fmtTimeShort(c.updatedAtMs)} · refresh` : "Refresh"}">${icon("refresh")}</button>
+        <button class="ctl sm" data-action="claude-profile" title="${escapeHtml(c.activeProfile || "default")}${multi ? " · switch profile" : ""}" ${multi ? "" : "disabled"}><span class="ctl-label">${escapeHtml(c.activeProfile || "default")}</span></button>
+        <button class="icon-btn" data-action="claude-refresh" aria-label="Refresh usage" title="${c.updatedAtMs ? `Updated ${fmtTimeShort(c.updatedAtMs)} · refresh` : "Refresh"}">${icon("refresh")}</button>
       </div>`;
     const left = `
       <div class="claude-head-left">
-        ${c.subscription ? `<b>${escapeHtml(c.subscription)}</b>` : ""}
-        <span class="label ellipsis">${escapeHtml(c.activeModel || "Claude Code")}</span>
+        ${c.subscription ? `<b title="${escapeHtml(c.subscription)}">${escapeHtml(c.subscription)}</b>` : ""}
+        <span class="label ellipsis" title="${escapeHtml(c.activeModel || "Claude Code")}">${escapeHtml(c.activeModel || "Claude Code")}</span>
       </div>`;
 
     if (!c.session && !c.week) {
@@ -584,27 +591,27 @@
     return `
       <div class="now-playing">
         <div class="track">
-          <span class="label">${escapeHtml(m.player || "Media")}</span>
+          <span class="label" title="${escapeHtml(m.player || "Media")}">${escapeHtml(m.player || "Media")}</span>
           <span class="track-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
           <span class="track-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>
           ${m.album ? `<span class="track-album tall" title="${escapeHtml(m.album)}">${escapeHtml(m.album)}</span>` : ""}
         </div>
         <div class="transport">
-          <button class="icon-btn" data-action="media" data-media-act="prev" title="Previous">${icon("prev")}</button>
-          <button class="icon-btn play" data-action="media" data-media-act="play-pause" title="${isPlaying ? "Pause" : "Play"}">${icon(isPlaying ? "pause" : "play")}</button>
-          <button class="icon-btn" data-action="media" data-media-act="next" title="Next">${icon("next")}</button>
+          <button class="icon-btn" data-action="media" data-media-act="prev" title="Previous" aria-label="Previous">${icon("prev")}</button>
+          <button class="icon-btn play" data-action="media" data-media-act="play-pause" aria-label="${isPlaying ? "Pause" : "Play"}" title="${isPlaying ? "Pause" : "Play"}">${icon(isPlaying ? "pause" : "play")}</button>
+          <button class="icon-btn" data-action="media" data-media-act="next" title="Next" aria-label="Next">${icon("next")}</button>
         </div>
       </div>
 
       <div class="audio-row">
         <button class="ctl ${mic.muted ? "danger" : ""}" data-action="mic" title="Mute or unmute your microphone">
-          ${icon(mic.muted ? "micOff" : "mic")}${mic.muted ? "Mic muted" : "Mic on"}
+          ${icon(mic.muted ? "micOff" : "mic")}<span class="ctl-label">${mic.muted ? "Mic muted" : "Mic on"}</span>
         </button>
         <div class="stepper">
-          <button class="icon-btn" data-action="vol-mute" title="${out.muted ? "Unmute" : "Mute"} output">${icon(out.muted ? "volumeOff" : "volume")}</button>
-          <button class="icon-btn" data-action="vol" data-delta="-5" title="Volume down">${icon("minus")}</button>
+          <button class="icon-btn" data-action="vol-mute" aria-label="${out.muted ? "Unmute" : "Mute"} output" title="${out.muted ? "Unmute" : "Mute"} output">${icon(out.muted ? "volumeOff" : "volume")}</button>
+          <button class="icon-btn" data-action="vol" data-delta="-5" title="Volume down" aria-label="Volume down">${icon("minus")}</button>
           <span class="vol num">${vol}</span>
-          <button class="icon-btn" data-action="vol" data-delta="5" title="Volume up">${icon("plus")}</button>
+          <button class="icon-btn" data-action="vol" data-delta="5" title="Volume up" aria-label="Volume up">${icon("plus")}</button>
         </div>
       </div>
 
@@ -630,7 +637,7 @@
       <div class="output-row ${sinks.length > 1 ? "short-only" : ""}">
         <span class="output-name" title="${escapeHtml(outLabel)}">${icon("headphones")}<span class="ellipsis">${escapeHtml(outLabel)}</span></span>
         <button class="ctl sm" data-action="sink" title="Next output device"${out.sinkCount < 2 ? " disabled" : ""}>
-          Switch${out.sinkCount > 1 ? ` <span class="num">(${out.sinkCount})</span>` : ""}
+          <span class="ctl-label">Switch${out.sinkCount > 1 ? ` <span class="num">(${out.sinkCount})</span>` : ""}</span>
         </button>
       </div>`;
   }
@@ -645,9 +652,10 @@
       .map((p) => {
         const tallOnly = p.extra && ++extrasSeen > 4;
         const openable = p.up && p.http;
-        const title = openable ? `Open localhost:${p.port}` : p.up ? `Listening on ${p.port}` : `${p.port} closed`;
+        const what = p.label ? ` (${p.label})` : "";
+        const title = openable ? `Open localhost:${p.port}${what}` : p.up ? `Listening on ${p.port}${what}` : `${p.port}${what} closed`;
         return `
-          <button class="port ${p.up ? "is-up" : ""} ${openable ? "is-openable" : ""} ${tallOnly ? "tall" : ""}" ${openable ? `data-action="open-port" data-port="${p.port}"` : ""} title="${title}">
+          <button class="port ${p.up ? "is-up" : ""} ${openable ? "is-openable" : ""} ${tallOnly ? "tall" : ""}" ${openable ? `data-action="open-port" data-port="${p.port}"` : ""} title="${escapeHtml(title)}">
             <span class="dot ${p.up ? "up" : "down"}"></span><span class="num">${p.port}</span><small>${escapeHtml(p.label)}</small>
           </button>`;
       })
@@ -669,7 +677,7 @@
             <div class="list-row" title="${escapeHtml(c.status)}">
               <div class="list-row-left">
                 <span class="dot ${c.running ? "up" : "down"}"></span>
-                <span class="row-text"><span class="ellipsis">${escapeHtml(c.name)}</span><small class="ellipsis tall">${escapeHtml(c.status)}</small></span>
+                <span class="row-text"><span class="ellipsis" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span><small class="ellipsis tall">${escapeHtml(c.status)}</small></span>
               </div>
               <div class="row-actions">
                 ${c.running && c.hostPort ? `<button class="link-btn num" data-action="open-port" data-port="${c.hostPort}" title="Open localhost:${c.hostPort}">:${c.hostPort}</button>` : ""}
@@ -687,9 +695,9 @@
     return `
       <div class="section-head">
         <span>Ports · <span class="num">${upPorts} listening</span></span>
-        <button class="icon-btn" data-action="dev-refresh" title="Refresh">${icon("refresh")}</button>
+        <button class="icon-btn" data-action="dev-refresh" title="Refresh" aria-label="Refresh">${icon("refresh")}</button>
       </div>
-      <div class="ports">${portsHtml}</div>
+      ${ports.length ? `<div class="ports">${portsHtml}</div>` : `<div class="label">No ports to watch</div>`}
       <div class="section-head"><span>Containers · <span class="num">${upContainers} of ${containers.length} running</span></span></div>
       ${dockerHtml}`;
   }
@@ -703,7 +711,8 @@
       ? `<div class="list">${visible
           .map(
             (n) => `
-          <div class="alert-item" data-action="focus-alert" data-alert-cat="${escapeHtml(n.category)}" title="Open ${escapeHtml(n.appName)}">
+          <div class="alert-item" role="button" tabindex="0" data-action="focus-alert" data-alert-cat="${escapeHtml(n.category)}"
+            title="${escapeHtml(`${n.appName}: ${n.summary}${n.body ? `\n${n.body}` : ""}`)}">
             <div class="alert-item-top">
               <span class="alert-item-title"><span>${escapeHtml(n.appName)}</span>${escapeHtml(n.summary)}</span>
               <span class="alert-item-time num">${fmtTimeShort(n.timestampMs)}</span>
@@ -717,11 +726,11 @@
     return `
       <div class="toolbar">
         <div class="segmented">
-          <button class="${!state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="0">Slack & Chrome</button>
-          <button class="${state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="1">All</button>
+          <button class="${!state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="0" aria-pressed="${!state.filterAllAlerts}">Slack &amp; Chrome</button>
+          <button class="${state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="1" aria-pressed="${state.filterAllAlerts}">All</button>
         </div>
         <div class="toolbar-right">
-          <button class="ctl sm ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes">${state.dnd ? "Silenced" : "Focus"}</button>
+          <button class="ctl sm ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">${state.dnd ? "Silenced" : "Focus"}</button>
           <button class="ctl sm" data-action="test-glow" title="Send a sample notification">Test</button>
         </div>
       </div>
@@ -757,6 +766,7 @@
     if (btn) {
       btn.innerHTML = icon(currentTheme() === "dark" ? "sun" : "moon");
       btn.title = themeTitle();
+      btn.setAttribute("aria-label", themeTitle());
     }
   }
 
@@ -800,18 +810,18 @@
         <div class="pill-bar" id="drag-handle">
           <span class="status-led" id="pill-led"></span>
           <div class="pill-slot" id="pill-slot"></div>
-          <button class="icon-btn" data-action="expand" title="Expand (double-click or P)">${icon("expand")}</button>
+          <button class="icon-btn" data-action="expand" title="Expand (double-click or P)" aria-label="Expand (double-click or P)">${icon("expand")}</button>
         </div>`;
     } else {
       shell.innerHTML = `
         <header class="hud-header" id="drag-handle">
           <div class="page-title" id="page-title"></div>
           <div class="header-controls">
-            <button class="icon-btn" id="btn-theme" data-action="theme" title="${themeTitle()}">${icon(currentTheme() === "dark" ? "sun" : "moon")}</button>
-            <button class="icon-btn ${state.ghostEnabled ? "active" : ""}" id="btn-ghost" data-action="ghost" title="Ghost mode: turn see-through when idle">${icon("ghost")}</button>
-            <button class="icon-btn" id="btn-snap" data-action="snap">${icon("snap")}</button>
-            <button class="icon-btn" data-action="pill" title="Collapse (double-click bar or P)">${icon("minimize")}</button>
-            <button class="icon-btn close-btn" data-action="close" title="Close">${icon("close")}</button>
+            <button class="icon-btn" id="btn-theme" data-action="theme" aria-label="${themeTitle()}" title="${themeTitle()}">${icon(currentTheme() === "dark" ? "sun" : "moon")}</button>
+            <button class="icon-btn ${state.ghostEnabled ? "active" : ""}" id="btn-ghost" data-action="ghost" title="Ghost mode: turn see-through when idle" aria-label="Ghost mode: turn see-through when idle">${icon("ghost")}</button>
+            <button class="icon-btn" id="btn-snap" data-action="snap" aria-label="Move to next corner">${icon("snap")}</button>
+            <button class="icon-btn" data-action="pill" title="Collapse (double-click bar or P)" aria-label="Collapse (double-click bar or P)">${icon("minimize")}</button>
+            <button class="icon-btn close-btn" data-action="close" title="Close" aria-label="Close">${icon("close")}</button>
           </div>
         </header>
         <div id="banner-slot"></div>
@@ -839,7 +849,7 @@
       const b = state.activeBanner;
       setHTML(
         slot,
-        `<div class="pill-alert-text" data-action="banner">
+        `<div class="pill-alert-text" role="button" tabindex="0" data-action="banner" title="${escapeHtml(`${b.appName}: ${b.summary}`)}">
           <span class="app-tag">${escapeHtml(b.appName)}</span>
           <span class="ellipsis">${escapeHtml(b.summary)}${b.body ? ` — ${escapeHtml(b.body)}` : ""}</span>
         </div>`
@@ -865,14 +875,14 @@
 
     setHTML(
       document.getElementById("page-title"),
-      `${PAGES[state.page]}<span class="page-count num">${state.page + 1}/${PAGES.length}</span>`
+      `<span class="ellipsis">${PAGES[state.page]}</span><span class="page-count num">${state.page + 1}/${PAGES.length}</span>`
     );
 
     const b = state.activeBanner;
     setHTML(
       document.getElementById("banner-slot"),
       b
-        ? `<div class="alert-banner" data-action="banner" title="Open ${escapeHtml(b.appName)}">
+        ? `<div class="alert-banner" role="button" tabindex="0" data-action="banner" title="${escapeHtml(`Open ${b.appName}: ${b.summary}`)}">
             <div class="alert-banner-top"><span class="app-tag">${escapeHtml(b.appName)}</span><span class="alert-banner-title">${escapeHtml(b.summary)}</span></div>
             ${b.body ? `<div class="alert-banner-body">${escapeHtml(b.body)}</div>` : ""}
           </div>`
@@ -892,7 +902,7 @@
       document.getElementById("page-dots"),
       PAGES.map(
         (name, idx) =>
-          `<button class="page-dot ${state.page === idx ? "active" : ""} ${idx === ALERTS_PAGE_IDX && state.unreadAlerts ? "has-unread" : ""}" data-action="page" data-page-idx="${idx}" title="${name}"></button>`
+          `<button class="page-dot ${state.page === idx ? "active" : ""} ${idx === ALERTS_PAGE_IDX && state.unreadAlerts ? "has-unread" : ""}" data-action="page" data-page-idx="${idx}" title="${name}" aria-label="${name}"${state.page === idx ? ' aria-current="page"' : ""}></button>`
       ).join("")
     );
   }
@@ -1079,6 +1089,14 @@
       if (!el || el.disabled) return;
       const fn = ACTIONS[el.dataset.action];
       if (fn) fn(el);
+    });
+
+    root.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const el = e.target.closest('[data-action][role="button"]');
+      if (!el) return;
+      e.preventDefault();
+      el.click();
     });
 
     root.addEventListener("mousedown", (e) => {

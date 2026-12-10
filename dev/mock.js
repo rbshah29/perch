@@ -1,0 +1,174 @@
+// Dev-only stand-in for the Python bridge, so the HUD UI can be opened in a normal browser.
+// Query params:
+//   scenario = normal | stress | empty | loading | error   (default normal)
+//   page     = 0..5      theme = light | dark      pill = 1      banner = 1
+(() => {
+  const q = new URLSearchParams(location.search);
+  const scenario = q.get("scenario") || "normal";
+  const LONG = "a-really-long-unbroken-identifier-0123456789abcdef0123456789abcdef";
+  const now = Date.now();
+
+  localStorage.clear();
+  localStorage.setItem("hud.theme", q.get("theme") || "light");
+  localStorage.setItem("hud.ghost", "false");
+
+  const normal = {
+    get_system_stats: () => ({
+      cpuPercent: 23 + Math.random() * 20, cpuCores: 8, cpuTempC: 54, ramPercent: 61,
+      ramUsedGb: 9.7, ramTotalGb: 15.6, load1m: 1.42, swapUsedGb: 0.3, uptimeSecs: 3 * 3600 + 720,
+    }),
+    get_quick_toggles: () => ({
+      powerProfile: "balanced", batteryPercent: 82, batteryCharging: false,
+      netActive: true, netLabel: "Tailscale", netDetail: "Tailscale connected",
+    }),
+    get_running_apps: () => ({ slack: true, vscode: true }),
+    get_shortcuts: () => ({
+      shortcuts: [
+        { id: "slack", name: "Slack", icon: "slack" }, { id: "chrome", name: "Chrome", icon: "chrome" },
+        { id: "brave", name: "Brave", icon: "brave" }, { id: "terminator", name: "Terminator", icon: "terminator" },
+        { id: "terminal", name: "Terminal", icon: "terminal" }, { id: "files", name: "Files", icon: "files" },
+        { id: "vscode", name: "VS Code", icon: "vscode" }, { id: "android-studio", name: "Android Studio", icon: "android" },
+      ],
+      error: null,
+    }),
+    check_gnome_bridge: () => true,
+    get_claude_usage: () => ({
+      subscription: "Max", activeModel: "Opus 5.5", activeProfile: "default", availableProfiles: ["default", "work"],
+      session: { utilization: 34, resetLabel: "today 18:00", resetInMins: 132 },
+      week: { utilization: 71, resetLabel: "Mon 09:00", resetInMins: 4000 },
+      weekSonnet: { utilization: 12, resetLabel: "Mon 09:00", resetInMins: 4000 },
+      weekOpus: { utilization: 90, resetLabel: "Mon 09:00", resetInMins: 4000 },
+      error: null, updatedAtMs: now,
+    }),
+    get_media_audio: () => ({
+      media: { status: "Playing", title: "Midnight City", artist: "M83", album: "Hurry Up, We're Dreaming", player: "Spotify", hasPlayer: true },
+      mic: { muted: false },
+      output: {
+        muted: false, volume: 45, label: "Speakers", sinkCount: 2,
+        sinks: [{ name: "s1", label: "Speakers", active: true }, { name: "s2", label: "WH-1000XM5", active: false }],
+      },
+    }),
+    get_dev_status: () => ({
+      ports: [
+        { port: 3000, label: "web", up: true, http: true }, { port: 5432, label: "postgres", up: true },
+        { port: 6379, label: "redis", up: false }, { port: 8080, label: "api", up: true, http: true },
+      ],
+      docker: {
+        available: true,
+        containers: [
+          { id: "c1", name: "postgres", status: "Up 3 hours", running: true, hostPort: 5432 },
+          { id: "c2", name: "redis", status: "Exited (0) 2 hours ago", running: false },
+        ],
+      },
+    }),
+  };
+
+  const stress = {
+    ...normal,
+    get_system_stats: () => ({
+      cpuPercent: 100, cpuCores: 128, cpuTempC: 104, ramPercent: 97,
+      ramUsedGb: 1022.4, ramTotalGb: 1024.0, load1m: 128.55, swapUsedGb: 123.4, uptimeSecs: 412 * 86400 + 23 * 3600,
+    }),
+    get_quick_toggles: () => ({
+      powerProfile: "power-saver", batteryPercent: 100, batteryCharging: true,
+      netActive: true, netLabel: "wg-corp-office-frankfurt-02", netDetail: `WireGuard ${LONG}`,
+    }),
+    get_running_apps: () => ({ slack: true, x1: true }),
+    get_shortcuts: () => ({
+      shortcuts: Array.from({ length: 14 }, (_, i) => ({
+        id: i === 0 ? "slack" : `x${i}`,
+        name: i % 3 === 0 ? "Android Studio Electric Eel Canary" : i % 3 === 1 ? LONG : "Files",
+        icon: i % 2 ? "nope" : "files",
+      })),
+      error: `Line 12: unexpected token in ${LONG}/shortcuts.json`,
+    }),
+    check_gnome_bridge: () => false,
+    get_claude_usage: () => ({
+      ...normal.get_claude_usage(),
+      subscription: "Enterprise Team Premium", activeModel: `claude-${LONG}`,
+      activeProfile: "work-account-with-a-very-long-name",
+      availableProfiles: ["default", "work-account-with-a-very-long-name"],
+      session: { utilization: 100, resetLabel: "Wednesday, 23 December 2026 at 23:59", resetInMins: 99999 },
+      week: { utilization: 85, resetLabel: "Wednesday, 23 December 2026 at 23:59", resetInMins: 9999 },
+      error: `Couldn't refresh: HTTP 503 from https://api.example.com/oauth/usage?${LONG}`,
+    }),
+    get_media_audio: () => ({
+      media: {
+        status: "Paused", title: `Symphony No. 9 in D minor, Op. 125 "Choral": IV. Presto — Allegro assai ${LONG}`,
+        artist: "Berliner Philharmoniker, Herbert von Karajan, Gundula Janowitz, Hilde Rössel-Majdan",
+        album: LONG, player: "org.mpris.MediaPlayer2.chromium.instance123456", hasPlayer: true,
+      },
+      mic: { muted: true },
+      output: {
+        muted: false, volume: 150, label: `alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__hw_sofhdadsp__sink`, sinkCount: 4,
+        sinks: [
+          { name: "s1", label: `alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__hw_sofhdadsp__sink`, active: true },
+          { name: "s2", label: "Sony WH-1000XM5 Wireless Noise Cancelling Headphones (A2DP Sink, codec LDAC)", active: false },
+          { name: "s3", label: "HDMI / DisplayPort 3 Output", active: false },
+          { name: "s4", label: LONG, active: false },
+        ],
+      },
+    }),
+    get_dev_status: () => ({
+      ports: [
+        { port: 3000, label: "web", up: true, http: true }, { port: 5432, label: "postgres", up: true },
+        { port: 65535, label: `ephemeral-${LONG}`, up: true, http: true, extra: true },
+        { port: 6379, label: "redis", up: false }, { port: 8080, label: "api-gateway-internal", up: true, http: true },
+        ...Array.from({ length: 6 }, (_, i) => ({ port: 9000 + i, label: `svc${i}`, up: i % 2 === 0, extra: true })),
+      ],
+      docker: {
+        available: true,
+        containers: Array.from({ length: 24 }, (_, i) => ({
+          id: `c${i}`, name: i % 2 ? `my-project_${LONG}_${i}` : `db-${i}`,
+          status: `Up 3 weeks (healthy) ${LONG}`, running: i % 3 !== 0, hostPort: i % 3 === 1 ? 40000 + i : null,
+        })),
+      },
+    }),
+  };
+
+  const empty = {
+    ...normal,
+    get_quick_toggles: () => ({ powerProfile: null, batteryPercent: null, netActive: false, netLabel: "VPN", netDetail: "No VPN" }),
+    get_running_apps: () => ({}),
+    get_shortcuts: () => ({ shortcuts: [], error: null }),
+    get_claude_usage: () => ({ subscription: null, activeModel: null, activeProfile: null, availableProfiles: [], session: null, week: null, error: "Not signed in" }),
+    get_media_audio: () => ({ media: { hasPlayer: false }, mic: {}, output: { volume: null, sinks: [], sinkCount: 0 } }),
+    get_dev_status: () => ({ ports: [], docker: { available: false, error: "Docker is not installed" } }),
+  };
+
+  const table = { normal, stress, empty }[scenario] || normal;
+
+  window.webkit = {
+    messageHandlers: {
+      hud: {
+        postMessage(raw) {
+          const { id, cmd, args } = JSON.parse(raw);
+          if (scenario === "loading") return; // never answers
+          setTimeout(() => {
+            const fn = table[cmd];
+            if (scenario === "error" && fn) window.__hudResolve(id, false, `${cmd} failed`);
+            else window.__hudResolve(id, true, fn ? fn(args) : null);
+          }, 20);
+        },
+      },
+    },
+  };
+
+  // After app.js has started: pick the page / pill / banner asked for.
+  window.addEventListener("load", () => {
+    setTimeout(() => {
+      const page = Number(q.get("page") || 0);
+      if (page) window.dispatchEvent(new KeyboardEvent("keydown", { key: String(page + 1) }));
+      const notes = scenario === "empty" ? [] : [
+        { category: "slack", appName: "Slack", summary: "Priya in #release", body: "Ship it once CI is green", timestampMs: now - 60000 },
+        { category: "chrome", appName: scenario === "stress" ? "Google Chrome Beta Unstable Channel" : "Chrome",
+          summary: scenario === "stress" ? `Build failed: ${LONG}` : "Build finished",
+          body: scenario === "stress" ? `https://ci.example.com/pipelines/${LONG}/jobs/${LONG}` : "All checks passed", timestampMs: now },
+      ];
+      for (const n of notes) window.__hudEmit("hud:notification", n);
+      const banner = document.querySelector('[data-action="banner"]');
+      if (q.get("banner") !== "1" && banner) banner.click(); // keep them in the list, drop the banner
+      if (q.get("pill") === "1") window.__hudEmit("hud:control", "pill");
+    }, 100);
+  });
+})();
