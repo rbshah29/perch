@@ -37,9 +37,12 @@ USER_DESKTOP="$HOME/.local/share/applications/perch.desktop"
 USER_ICON="$HOME/.local/share/icons/hicolor/256x256/apps/perch.png"
 
 stop_running_hud() {
-    if command -v perch >/dev/null 2>&1; then
-        perch --quit >/dev/null 2>&1 && echo "Stopped the running Perch." || true
-    fi
+    local cmd  # corner-hud: Perch's old name
+    for cmd in perch corner-hud; do
+        if command -v "$cmd" >/dev/null 2>&1; then
+            "$cmd" --quit >/dev/null 2>&1 && echo "Stopped the running $cmd." || true
+        fi
+    done
 }
 
 if [ "$MODE" = "uninstall" ]; then
