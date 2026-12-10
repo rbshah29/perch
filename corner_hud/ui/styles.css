@@ -19,28 +19,36 @@
 /* Corner HUD: quiet, light, hairline-driven minimalism.
    Spacing scale: 4 / 8 / 12 / 16. One accent; status colours only where they carry meaning. */
 
+/* Palettes (swatches) -------------------------------------------------------------------
+   Light: Bubblegum Pink #e85d75 · Blush Rose #c76d7e · Taupe #9f8082 · Grey Olive #8d918b · Lilac Ash #ad9b9a
+   Dark:  Black #020202 · Deep Mocha #503b31 · Taupe Grey #705d56 · Lavender Grey #9097c0 · Powder Blue #a7bbec
+   Swatches are used as-is for graphics and surfaces; text uses darker/lighter shades of them so it
+   meets WCAG AA (4.5:1) on the background. Status colours (ok / warn / danger) stay green / amber /
+   red because they carry meaning. */
+
 :root {
-  --bg: rgba(250, 249, 246, 0.97);
-  --ink: #18181b;
-  --muted: #71717a;
-  --faint: #a1a1aa;
-  --line: #e4e4e7;
-  --hover: rgba(24, 24, 27, 0.045);
-  --press: rgba(24, 24, 27, 0.08);
-  --accent: #2563eb;
-  --accent-soft: rgba(37, 99, 235, 0.08);
-  --ok: #15803d;               /* green-700: 4.8:1 on --bg (green-600 was 3.1:1) */
-  --ok-soft: rgba(22, 163, 74, 0.10);
-  --warn: #b45309;             /* amber-700: 4.8:1 on --bg (amber-600 was 3.0:1) */
-  --danger: #dc2626;
-  --danger-soft: rgba(220, 38, 38, 0.08);
-  --accent-line: rgba(37, 99, 235, 0.35);
-  --danger-line: rgba(220, 38, 38, 0.35);
+  --bg: rgba(247, 245, 245, 0.97);       /* Lilac Ash, 10% tint */
+  --ink: #2d2424;                        /* Taupe, deep shade: 13.9:1 */
+  --muted: #6f5a5b;                      /* Taupe, darkened: 5.9:1 */
+  --faint: #6a6d68;                      /* Grey Olive, darkened: 4.8:1 */
+  --line: #e1dada;                       /* Lilac Ash, 30% over the background */
+  --hover: rgba(173, 155, 154, 0.16);    /* Lilac Ash */
+  --press: rgba(173, 155, 154, 0.28);
+  --accent: #ae4658;                     /* Bubblegum Pink, darkened for text: 5.1:1 */
+  --accent-vivid: #e85d75;               /* Bubblegum Pink: charts and indicators */
+  --accent-soft: rgba(232, 93, 117, 0.10);
+  --accent-line: rgba(199, 109, 126, 0.45); /* Blush Rose */
+  --ok: #15803d;
+  --ok-soft: rgba(21, 128, 61, 0.10);
+  --warn: #b45309;
+  --danger: #c42424;
+  --danger-soft: rgba(196, 36, 36, 0.08);
+  --danger-line: rgba(196, 36, 36, 0.35);
   --surface: #ffffff;          /* raised bits: banner, active segment */
   --on-ink: #ffffff;           /* text on an ink-filled button */
-  --ink-hover: #3f3f46;
-  --bg-ghost: rgba(250, 249, 246, 0.38);
-  --shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+  --ink-hover: #4d3f40;
+  --bg-ghost: rgba(247, 245, 245, 0.38);
+  --shadow: 0 1px 2px rgba(45, 36, 36, 0.06);
 
   --r-shell: 12px;
   --r: 8px;
@@ -49,27 +57,28 @@
 }
 
 [data-theme="dark"] {
-  --bg: rgba(24, 24, 27, 0.96);
-  --ink: #fafafa;
-  --muted: #a1a1aa;
-  --faint: #85858e;            /* 4.9:1 on --bg (zinc-500 was 3.7:1) */
-  --line: #2f2f35;
-  --hover: rgba(255, 255, 255, 0.06);
-  --press: rgba(255, 255, 255, 0.1);
-  --accent: #60a5fa;
-  --accent-soft: rgba(96, 165, 250, 0.12);
-  --accent-line: rgba(96, 165, 250, 0.4);
+  --bg: rgba(2, 2, 2, 0.96);             /* Black */
+  --ink: #e9eefa;                        /* Powder Blue, 75% toward white: 17.9:1 */
+  --muted: #9097c0;                      /* Lavender Grey: 7.3:1 */
+  --faint: #8f807a;                      /* Taupe Grey, lightened: 5.3:1 */
+  --line: #3c2d25;                       /* Deep Mocha over Black */
+  --hover: rgba(112, 93, 86, 0.24);      /* Taupe Grey */
+  --press: rgba(112, 93, 86, 0.38);
+  --accent: #a7bbec;                     /* Powder Blue: 10.8:1 */
+  --accent-vivid: #a7bbec;
+  --accent-soft: rgba(167, 187, 236, 0.12);
+  --accent-line: rgba(167, 187, 236, 0.4);
   --ok: #22c55e;
   --ok-soft: rgba(34, 197, 94, 0.14);
   --warn: #f59e0b;
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.12);
   --danger-line: rgba(248, 113, 113, 0.4);
-  --surface: #27272a;
-  --on-ink: #18181b;
-  --ink-hover: #d4d4d8;
-  --bg-ghost: rgba(24, 24, 27, 0.38);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --surface: #291e1a;                    /* Deep Mocha, half over Black */
+  --on-ink: #020202;
+  --ink-hover: #c9d4f4;
+  --bg-ghost: rgba(2, 2, 2, 0.38);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   color-scheme: dark;
 }
 
@@ -348,7 +357,7 @@ svg.i {
   display: block;
   height: 100%;
   border-radius: 99px;
-  background: var(--ink);
+  background: var(--accent-vivid);
   transition: width 320ms ease;
 }
 
@@ -466,7 +475,7 @@ svg.i {
 
 .page-dot:hover::before { background: var(--faint); }
 .page-dot.active { width: 20px; }
-.page-dot.active::before { width: 16px; background: var(--ink); }
+.page-dot.active::before { width: 16px; background: var(--accent-vivid); }
 .page-dot.has-unread::before { background: var(--ok); }
 
 /* Footer: dots left, hint right, both centred on one 27px line. Items wrap instead of
@@ -518,7 +527,7 @@ svg.i {
   border: 1px solid var(--line);
   border-left: 2px solid var(--ok);
   border-radius: var(--r);
-  box-shadow: 0 4px 12px rgba(24, 24, 27, 0.08);
+  box-shadow: 0 4px 12px rgba(45, 36, 36, 0.10);
   cursor: pointer;
   animation: bannerIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -689,7 +698,7 @@ svg.i {
 }
 
 .spark-area { fill: var(--accent-soft); stroke: none; }
-.spark-line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
+.spark-line { fill: none; stroke: var(--accent-vivid); stroke-width: 1.5; stroke-linejoin: round; }
 
 .row-head {
   display: flex;
@@ -789,7 +798,7 @@ svg.i {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-vivid);
 }
 
 .app-status {
