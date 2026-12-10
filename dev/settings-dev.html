@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Dev-only: the settings window with a fake Python bridge. See mock.js for query params. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Perch Settings (dev)</title>
+    <link rel="stylesheet" href="../perch/ui/styles.css" />
+    <link rel="stylesheet" href="../perch/ui/settings.css" />
+  </head>
+  <body class="settings-window">
+    <div id="app"></div>
+    <script>
+      // Reuse the real markup: copy settings.html's body in before the scripts run.
+      const x = new XMLHttpRequest();
+      x.open("GET", "../perch/ui/settings.html", false);
+      x.send();
+      document.getElementById("app").outerHTML = new DOMParser().parseFromString(x.responseText, "text/html").getElementById("app").outerHTML;
+    </script>
+    <script src="./mock-monitors.js"></script>
+    <script src="./mock.js"></script>
+    <script src="../perch/ui/shared.js"></script>
+    <script src="../perch/ui/settings.js"></script>
+  </body>
+</html>

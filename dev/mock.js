@@ -1,12 +1,17 @@
 // Dev-only stand-in for the Python bridge, so the HUD UI can be opened in a normal browser.
 // Query params:
 //   scenario = normal | stress | empty | loading | error   (default normal)
-//   page     = 0..5      theme = light | dark      pill = 1      banner = 1
+//   page     = index or id (system, claude, codex, antigravity, ...)   theme = light | dark
+//   pill = 1   banner = 1   fresh = 1 (no settings.json yet)
+//   monitors = comma-separated monitor ids for the Health page   ptitle = its title
+//   hide = comma-separated items to switch off, as page.item (e.g. system.temp,system.load)
 (() => {
   const q = new URLSearchParams(location.search);
   const scenario = q.get("scenario") || "normal";
   const LONG = "a-really-long-unbroken-identifier-0123456789abcdef0123456789abcdef";
   const now = Date.now();
+  const PAGE_ORDER = ["system", "shortcuts", "claude", "codex", "antigravity", "media", "dev", "alerts"];
+  const PAGE_IDS = ["system", "custom-health", ...PAGE_ORDER.slice(1)]; // as shown, Health page second
 
   localStorage.clear();
   localStorage.setItem("hud.theme", q.get("theme") || "light");
@@ -32,6 +37,40 @@
       error: null,
     }),
     check_gnome_bridge: () => true,
+    get_settings: () => {
+      const items = {};
+      for (const it of (q.get("hide") || "").split(",").filter(Boolean)) {
+        const [pg, key] = it.split(".");
+        (items[pg] = items[pg] || {})[key] = false;
+      }
+      if (q.get("fresh") === "1") return { settings: null, error: null };
+      const pages = PAGE_ORDER.map((id) => ({ id, on: true }));
+      const mons = (q.get("monitors") || "net,diskio,iowait,failedunits,updates,reboot").split(",").filter(Boolean);
+      pages.splice(1, 0, { id: "custom-health", custom: true, on: true, title: q.get("ptitle") || "Health", widgets: mons });
+      return { settings: { pages, items, pill: ["cpu", "ram", "codex"] }, error: null };
+    },
+    save_settings: (a) => ({ settings: a.settings, error: null, path: "/home/dev/.config/perch/settings.json" }),
+    open_settings: () => null,
+    get_monitor_catalog: () => window.__MOCK_CATALOG,
+    get_metrics: (a) => Object.fromEntries((a.ids || []).filter((id) => window.__MOCK_METRICS[id]).map((id) => [id, window.__MOCK_METRICS[id]])),
+    detect_ai_tools: () => ({ codex: scenario !== "empty", antigravity: true }),
+    get_codex_usage: () =>
+      scenario === "empty"
+        ? { installed: false, status: "not_installed", error: "Codex CLI not found" }
+        : {
+            installed: true, status: "ok", plan: scenario === "stress" ? "enterprise-business-annual" : "plus",
+            model: scenario === "stress" ? `gpt-5.5-codex-${LONG}` : "gpt-5.5-codex",
+            primary: { label: "5-hour", utilization: 42, resetLabel: "12:44pm", resetInMins: 89, hasReset: false },
+            secondary: { label: "This week", utilization: 88, resetLabel: "Dec 13, 11:14am", resetInMins: 4319, hasReset: false },
+            asOfMs: now - 25 * 60000, error: null,
+          },
+    get_antigravity_status: () => ({
+      installed: true, running: scenario !== "empty", status: "ok",
+      promptsToday: scenario === "empty" ? 0 : 14, promptsWeek: scenario === "empty" ? 0 : 61,
+      daily: scenario === "empty" ? [0, 0, 0, 0, 0, 0, 0] : [3, 0, 12, 8, 19, 5, 14],
+      dayLabels: ["Fr", "Sa", "Su", "Mo", "Tu", "We", "Th"],
+      lastUsedMs: now - 2 * 3600000, lastProject: scenario === "stress" ? LONG : "ggit", conversations: 4, error: null,
+    }),
     get_claude_usage: () => ({
       subscription: "Max", activeModel: "Opus 5.5", activeProfile: "default", availableProfiles: ["default", "work"],
       session: { utilization: 34, resetLabel: "today 18:00", resetInMins: 132 },
@@ -157,7 +196,8 @@
   // After app.js has started: pick the page / pill / banner asked for.
   window.addEventListener("load", () => {
     setTimeout(() => {
-      const page = Number(q.get("page") || 0);
+      const raw = q.get("page") || "0";
+      const page = /^\d+$/.test(raw) ? Number(raw) : Math.max(0, PAGE_IDS.indexOf(raw === "health" ? "custom-health" : raw));
       if (page) window.dispatchEvent(new KeyboardEvent("keydown", { key: String(page + 1) }));
       const notes = scenario === "empty" ? [] : [
         { category: "slack", appName: "Slack", summary: "Priya in #release", body: "Ship it once CI is green", timestampMs: now - 60000 },

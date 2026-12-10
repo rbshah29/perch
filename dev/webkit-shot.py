@@ -50,7 +50,7 @@ def snap():
 
 def on_load(v, ev):
     if ev == WebKit2.LoadEvent.FINISHED:
-        GLib.timeout_add(1800, snap)
+        GLib.timeout_add(int(os.environ.get("SHOT_DELAY", "1800")), snap)
 
 
 view.connect("load-changed", on_load)
