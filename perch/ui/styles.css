@@ -27,11 +27,12 @@
    red because they carry meaning. */
 
 :root {
-  --bg: rgba(247, 245, 245, 0.97);       /* Lilac Ash, 10% tint */
+  --bg: rgba(251, 249, 249, 0.98);       /* Lilac Ash, 5% tint */
   --ink: #2d2424;                        /* Taupe, deep shade: 13.9:1 */
   --muted: #6f5a5b;                      /* Taupe, darkened: 5.9:1 */
   --faint: #6a6d68;                      /* Grey Olive, darkened: 4.8:1 */
-  --line: #e1dada;                       /* Lilac Ash, 30% over the background */
+  --line: #e3dcdc;                       /* Lilac Ash, 30% over the background */
+  --edge: #d3c8c8;                       /* panel outline: holds its own on a light desktop */
   --hover: rgba(173, 155, 154, 0.16);    /* Lilac Ash */
   --press: rgba(173, 155, 154, 0.28);
   --accent: #ae4658;                     /* Bubblegum Pink, darkened for text: 5.1:1 */
@@ -47,8 +48,22 @@
   --surface: #ffffff;          /* raised bits: banner, active segment */
   --on-ink: #ffffff;           /* text on an ink-filled button */
   --ink-hover: #4d3f40;
-  --bg-ghost: rgba(247, 245, 245, 0.38);
-  --shadow: 0 1px 2px rgba(45, 36, 36, 0.06);
+  --shadow: 0 1px 3px rgba(45, 36, 36, 0.12);
+
+  /* Ghost mode (idle, see-through). The desktop behind can be anything, so the veil keeps enough
+     of the panel colour to hold the ink's contrast, secondary text darkens toward the ink, and a
+     soft halo keeps glyph edges readable over busy wallpaper. */
+  --bg-ghost: rgba(251, 249, 249, 0.66);
+  --edge-ghost: rgba(255, 255, 255, 0.45);
+  --muted-ghost: #4f3f40;
+  --faint-ghost: #4f514d;
+  --line-ghost: rgba(45, 36, 36, 0.16);
+  --halo-ghost: 0 0 3px rgba(255, 255, 255, 0.85);
+  --content-ghost: 0.9;
+  /* The collapsed pill is small, so its ghost can afford to stay mostly solid: frosted glass. */
+  --pill-ghost: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(246, 242, 242, 0.76));
+  --pill-ghost-edge: rgba(255, 255, 255, 0.7);
+  --pill-ghost-glow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 3px rgba(45, 36, 36, 0.18);
 
   --r-shell: 12px;
   --r: 8px;
@@ -62,6 +77,7 @@
   --muted: #9097c0;                      /* Lavender Grey: 7.3:1 */
   --faint: #8f807a;                      /* Taupe Grey, lightened: 5.3:1 */
   --line: #3c2d25;                       /* Deep Mocha over Black */
+  --edge: #3c2d25;
   --hover: rgba(112, 93, 86, 0.24);      /* Taupe Grey */
   --press: rgba(112, 93, 86, 0.38);
   --accent: #a7bbec;                     /* Powder Blue: 10.8:1 */
@@ -77,8 +93,17 @@
   --surface: #291e1a;                    /* Deep Mocha, half over Black */
   --on-ink: #020202;
   --ink-hover: #c9d4f4;
-  --bg-ghost: rgba(2, 2, 2, 0.38);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --bg-ghost: rgba(2, 2, 2, 0.6);
+  --edge-ghost: rgba(255, 255, 255, 0.08);
+  --muted-ghost: #b4b9da;
+  --faint-ghost: #b3a7a2;
+  --line-ghost: rgba(233, 238, 250, 0.16);
+  --halo-ghost: 0 0 3px rgba(0, 0, 0, 0.85);
+  --content-ghost: 0.9;
+  --pill-ghost: linear-gradient(180deg, rgba(41, 30, 26, 0.78), rgba(2, 2, 2, 0.72));
+  --pill-ghost-edge: rgba(167, 187, 236, 0.18);
+  --pill-ghost-glow: inset 0 1px 0 rgba(233, 238, 250, 0.08), 0 1px 3px rgba(0, 0, 0, 0.4);
   color-scheme: dark;
 }
 
@@ -168,8 +193,9 @@ svg.i {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  color: var(--ink);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--r-shell);
   box-shadow: var(--shadow);
   transition:
@@ -184,13 +210,17 @@ svg.i {
 
 /* Ghost mode: the panel turns see-through when idle; content stays legible. */
 .hud-shell.is-dimmed {
+  --muted: var(--muted-ghost);
+  --faint: var(--faint-ghost);
+  --line: var(--line-ghost);
   background-color: var(--bg-ghost);
-  border-color: transparent;
+  border-color: var(--edge-ghost);
   box-shadow: none;
+  text-shadow: var(--halo-ghost);
 }
 
 .hud-shell.is-dimmed > * {
-  opacity: 0.72;
+  opacity: var(--content-ghost);
 }
 
 .hud-shell.is-dimmed .hud-header,
@@ -200,6 +230,63 @@ svg.i {
 
 .hud-shell.is-pill {
   border-radius: 999px;
+}
+
+.hud-shell.is-pill.is-dimmed {
+  background: var(--pill-ghost);
+  border-color: var(--pill-ghost-edge);
+  box-shadow: var(--pill-ghost-glow);
+}
+
+.hud-shell.is-pill.is-dimmed > * {
+  opacity: 1;
+}
+
+/* Ghost colours that follow the desktop behind the HUD (sampled by the GNOME bridge, which sets
+   data-backdrop on <html>); without it they follow the theme, above. The light theme switches to dark
+   glass with light ink on a dark desktop; the dark theme is always dark glass. */
+html[data-backdrop="dark"] .hud-shell.is-dimmed {
+  --ink: #eef1fa;
+  --muted: #c3c8e2;
+  --faint: #aab0c2;
+  --line: rgba(233, 238, 250, 0.16);
+  --accent: #c3d0f2;
+  --accent-vivid: #a7bbec;
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.18);
+  --warn: #fbbf24;
+  --danger: #fca5a5;
+  --bg-ghost: rgba(12, 11, 12, 0.6);
+  --edge-ghost: rgba(255, 255, 255, 0.1);
+  --halo-ghost: 0 0 3px rgba(0, 0, 0, 0.8);
+  --pill-ghost: linear-gradient(180deg, rgba(44, 38, 40, 0.74), rgba(10, 10, 12, 0.66));
+  --pill-ghost-edge: rgba(255, 255, 255, 0.12);
+  --pill-ghost-glow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* Dark theme stays dark on a light desktop; its glass just gets more solid so the ink still reads. */
+html[data-theme="dark"][data-backdrop="light"] .hud-shell.is-dimmed {
+  --bg-ghost: rgba(2, 2, 2, 0.82);
+  --pill-ghost: linear-gradient(180deg, rgba(41, 30, 26, 0.92), rgba(2, 2, 2, 0.88));
+}
+
+html[data-theme="light"][data-backdrop="light"] .hud-shell.is-dimmed {
+  --ink: #1f1a1a;
+  --muted: #4a3c3d;
+  --faint: #4f514d;
+  --line: rgba(45, 36, 36, 0.16);
+  --accent: #ae4658;
+  --accent-vivid: #e85d75;
+  --ok: #15803d;
+  --ok-soft: rgba(21, 128, 61, 0.14);
+  --warn: #b45309;
+  --danger: #c42424;
+  --bg-ghost: rgba(251, 249, 249, 0.62);
+  --edge-ghost: rgba(255, 255, 255, 0.6);
+  --halo-ghost: 0 0 3px rgba(255, 255, 255, 0.85);
+  --pill-ghost: linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(246, 242, 242, 0.68));
+  --pill-ghost-edge: rgba(255, 255, 255, 0.75);
+  --pill-ghost-glow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 3px rgba(45, 36, 36, 0.18);
 }
 
 .hud-shell.is-alerting {
@@ -614,7 +701,10 @@ svg.i {
   flex-shrink: 0;
 }
 
-.status-led.unread { background: var(--ok); }
+.status-led.unread {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
 
 /* ---------- Page: System ---------- */
 

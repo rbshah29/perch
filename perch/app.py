@@ -104,6 +104,8 @@ class PerchWindow(Gtk.Window):
 
         self._sys = SystemMonitor()
         self._is_pill = False
+        self._target_pos: Optional[tuple[int, int]] = None  # where a collapse / expand should land
+        self._pill_offset: Optional[int] = None  # pill's top, measured from the panel's top
         self._expanded_w = MIN_W
         self._expanded_h = MIN_H
         self._cur_w = MIN_W
@@ -152,6 +154,8 @@ class PerchWindow(Gtk.Window):
         self.webview.connect("context-menu", lambda *_args: True)
 
         self.add(self.webview)
+        self.webview.connect("enter-notify-event", self._on_pointer_crossing, True)
+        self.webview.connect("leave-notify-event", self._on_pointer_crossing, False)
         self.connect("configure-event", self._on_configure)
         self.connect("destroy", self._on_destroy)
 
@@ -364,6 +368,8 @@ class PerchWindow(Gtk.Window):
             "yRatio": _clamp(float(y_ratio), 0.0, 1.0),
         }
         self._programmatic_move = True
+        self._target_pos = None
+        self._pill_offset = None  # placed somewhere new: forget where the pill sat in the panel
 
         # 1. Native GNOME Wayland bridge if active
         moved_by_bridge = apps.dock_window_via_gnome_bridge(
@@ -476,6 +482,14 @@ class PerchWindow(Gtk.Window):
             self._emit_event("hud:size-changed", {"width": clamped_w, "height": clamped_h})
 
         if self._programmatic_move:
+            self._last_pos = pos
+            # The window manager may have clamped the move using the old height: ask again now
+            # that the new size is in place (once, so a refusal can't loop).
+            target, at_size = self._target_pos, event.height == self._cur_h
+            if target is not None and at_size:
+                self._target_pos = None
+                if pos != target:
+                    self.move(*target)
             return False
 
         if pos != self._last_pos or size_changed:
@@ -483,6 +497,15 @@ class PerchWindow(Gtk.Window):
             if self._snap_timer_id is not None:
                 GLib.source_remove(self._snap_timer_id)
             self._snap_timer_id = GLib.timeout_add(280, self._snap_to_nearest_edge_or_corner)
+        return False
+
+    def _on_pointer_crossing(
+        self, _widget: Gtk.Widget, event: Gdk.EventCrossing, inside: bool
+    ) -> bool:
+        """Tell the UI when the cursor enters or leaves (WebKitGTK sends the page no mouseleave)."""
+        # A grab (dragging or resizing the window) also reports a leave, but the cursor is still here.
+        if event.mode != Gdk.CrossingMode.GRAB and event.detail != Gdk.NotifyType.INFERIOR:
+            self._emit_event("hud:pointer", inside)
         return False
 
     def _pointer_root_pos(self) -> Optional[tuple[int, int]]:
@@ -521,9 +544,34 @@ class PerchWindow(Gtk.Window):
             self._apply_dock(self._dock["edge"], self._dock["xRatio"], self._dock["yRatio"])
         return {"width": w, "height": h}
 
+    def _place_window(self, x: int, y: int, w: int, h: int) -> None:
+        """Position and size in one request, so the window doesn't visibly jump between the two."""
+        gdk_win = self.get_window()
+        if gdk_win is None:
+            self.move(x, y)
+            return
+        # GTK applies new size limits later; the window manager needs them before this request.
+        geom = Gdk.Geometry()
+        geom.min_width = geom.max_width = w
+        geom.min_height = geom.max_height = h
+        gdk_win.set_geometry_hints(geom, Gdk.WindowHints.MIN_SIZE | Gdk.WindowHints.MAX_SIZE)
+        gdk_win.move_resize(x, y, w, h)
+
     def _set_pill_size(self, is_pill: bool) -> None:
+        """Collapse / expand in place: the pill sits where the panel's header was (or its bottom
+        edge, when docked to the bottom), and expanding puts the panel back where it came from."""
+        if is_pill == self._is_pill:
+            return
         self._is_pill = is_pill
         self._programmatic_move = True
+        x, y = self.get_position()
+        wa = self._current_workarea()
+        min_y = wa.y + SNAP_MARGIN
+        offset = self._pill_offset
+        if offset is None:
+            at_bottom = self._dock["edge"] == "bottom" or self._dock["yRatio"] >= 0.99
+            offset = self._expanded_h - PILL_H if at_bottom else 0
+        offset = int(_clamp(offset, 0, self._expanded_h - PILL_H))
         if is_pill:
             self._cur_w = self._expanded_w
             self._cur_h = PILL_H
@@ -534,7 +582,24 @@ class PerchWindow(Gtk.Window):
             self._cur_h = self._expanded_h
             self._apply_expanded_geometry_hints()
             self.resize(self._cur_w, self._cur_h)
-        self._apply_dock(self._dock["edge"], self._dock["xRatio"], self._dock["yRatio"])
+
+        max_y = max(min_y, wa.y + wa.height - self._cur_h - SNAP_MARGIN)
+        new_y = int(_clamp(y + offset if is_pill else y - offset, min_y, max_y))
+        # Near the bottom of the screen the panel opens upwards: remember where the pill was in it.
+        self._pill_offset = new_y - y if is_pill else y - new_y
+        # Same place, new height: the ratio is a share of the free space, so it changes too.
+        self._dock["yRatio"] = (new_y - min_y) / max(1, max_y - min_y)
+        # Moved directly, not through the bridge: that would place it using the old height.
+        self._place_window(x, new_y, self._cur_w, self._cur_h)
+        self._target_pos = (x, new_y)
+        self._last_pos = (x, new_y)
+
+        def _clear_flag() -> bool:
+            self._programmatic_move = False
+            self._target_pos = None
+            return False
+
+        GLib.timeout_add(360, _clear_flag)
 
     # ---------- JS -> Python RPC Dispatcher ----------
 
@@ -643,6 +708,8 @@ class PerchWindow(Gtk.Window):
                     self._emit_event("hud:settings", res["settings"])  # apply live in the HUD
             elif cmd == "focus_or_launch_app":
                 res = apps.focus_or_launch(str(args.get("appId", "")))
+            elif cmd == "get_backdrop":
+                res = apps.sample_backdrop()
             elif cmd == "check_gnome_bridge":
                 res = apps.is_gnome_bridge_active()
             elif cmd == "install_gnome_bridge":

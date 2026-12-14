@@ -78,6 +78,9 @@
     codex: null,
     antigravity: null,
     isPill: false,
+    autoPill: false, // collapsed by ghost mode, not by the user
+    hoverOpens: false, // the pill has ghosted: hovering it opens the panel
+    isPeek: false, // opened by hovering a pill the user collapsed: closes again on leave
     ghostEnabled: localStorage.getItem("hud.ghost") !== "false",
     isDimmed: false,
     dnd: false,
@@ -189,15 +192,105 @@
     }
     dimTimer = window.setTimeout(() => {
       dimTimer = null;
-      state.isDimmed = true;
-      syncShellClasses();
+      enterGhost();
+      pointerAtCollapse = pointer;
     }, GHOST_IDLE_MS);
+  }
+
+  // Ghost mode tucks the panel away into the pill; hovering the pill brings the panel back.
+  function enterGhost() {
+    clearDimTimer();
+    if (!state.isPill) setPillMode(true, !state.isPeek);
+    state.hoverOpens = true;
+    state.isDimmed = true;
+    syncShellClasses();
+    // Sample once the window has settled at its pill size.
+    window.setTimeout(sampleBackdrop, 400);
+  }
+
+  // Hovering a ghosted pill opens the panel, unless the cursor was only passing by. What happens
+  // next depends on who collapsed it: ghost mode, and the panel stays open until it's idle again;
+  // the user, and it's only a peek: back to the pill once the cursor leaves.
+  // A pointer that hasn't moved since the collapse doesn't count (GTK can replay a mousemove when
+  // the window shrinks under a resting cursor).
+  const HOVER_OPEN_MS = 350;
+  const PEEK_CLOSE_MS = 600;
+  let expandTimer = null;
+  let peekCloseTimer = null;
+  let hoverOpenedAt = 0;
+  let lastMove = null; // last mousemove, in screen coordinates
+  let pointer = null; // where the cursor is, or null once it has left
+  let pointerInside = false;
+  let pointerAtCollapse = null;
+
+  function queueHoverOpen() {
+    if (expandTimer !== null || !state.hoverOpens || !state.isPill || !pointerInside || dragOrigin) return;
+    if (
+      pointerAtCollapse && pointer &&
+      Math.abs(pointer.x - pointerAtCollapse.x) < 3 && Math.abs(pointer.y - pointerAtCollapse.y) < 3
+    ) return;
+    pointerAtCollapse = null;
+    expandTimer = window.setTimeout(() => {
+      expandTimer = null;
+      if (!state.hoverOpens || !state.isPill) return;
+      const peek = !state.autoPill;
+      hoverOpenedAt = Date.now();
+      setPillMode(false);
+      state.isPeek = peek;
+    }, HOVER_OPEN_MS);
+  }
+
+  function cancelHoverOpen() {
+    window.clearTimeout(expandTimer);
+    expandTimer = null;
+  }
+
+  function queuePeekClose() {
+    cancelPeekClose();
+    if (!state.isPeek) return;
+    peekCloseTimer = window.setTimeout(() => {
+      peekCloseTimer = null;
+      if (!state.isPeek) return;
+      pointerAtCollapse = null;
+      if (state.ghostEnabled && !state.activeBanner) enterGhost();
+      else setPillMode(true);
+    }, PEEK_CLOSE_MS);
+  }
+
+  function cancelPeekClose() {
+    window.clearTimeout(peekCloseTimer);
+    peekCloseTimer = null;
+  }
+
+  // ---------- Backdrop (what's behind the see-through HUD) ----------
+  // The GNOME bridge reports how light the desktop around the window is; the ghost colours follow
+  // it: the light theme turns to dark glass on a dark desktop (the dark theme always stays dark).
+  // Without the bridge they follow the theme.
+  let backdropBusy = false;
+  async function sampleBackdrop() {
+    if (!state.gnomeBridgeActive || !state.isDimmed || backdropBusy) return;
+    backdropBusy = true;
+    try {
+      const lum = await invoke("get_backdrop");
+      const root = document.documentElement;
+      if (typeof lum !== "number") delete root.dataset.backdrop;
+      // Hysteresis: in-between greys keep the last pick, so it doesn't flicker.
+      else if (lum >= 0.4) root.dataset.backdrop = "light";
+      else if (lum <= 0.25) root.dataset.backdrop = "dark";
+      else if (!root.dataset.backdrop) root.dataset.backdrop = lum >= 0.32 ? "light" : "dark";
+    } catch {
+      // keep the last answer
+    } finally {
+      backdropBusy = false;
+    }
   }
 
   // mousemove fires constantly; only restart the idle timer a few times a second.
   let lastActivityMs = 0;
   function markActivity() {
     const now = Date.now();
+    cancelPeekClose();
+    queueHoverOpen();
     if (state.isDimmed) {
       state.isDimmed = false;
       syncShellClasses();
@@ -240,13 +333,42 @@
     await dockWindow(DOCK_PRESETS[state.presetIdx].pos);
   }
 
-  async function setPillMode(pill) {
+  // Expanding rebuilds the page, so remember how far it was scrolled.
+  let savedScroll = null;
+  function saveScroll() {
+    const body = document.getElementById("hud-body");
+    if (!body) return;
+    const list = body.querySelector(".alerts-scroll");
+    savedScroll = { pageId: state.pageId, body: body.scrollTop, list: list ? list.scrollTop : 0 };
+  }
+  function restoreScroll() {
+    const body = document.getElementById("hud-body");
+    if (!body || !savedScroll || savedScroll.pageId !== state.pageId) return;
+    body.scrollTop = savedScroll.body;
+    const list = body.querySelector(".alerts-scroll");
+    if (list) list.scrollTop = savedScroll.list;
+  }
+
+  // auto: ghost mode collapsed it. Any other change is the user's, and ends a hover or a peek.
+  async function setPillMode(pill, auto = false) {
+    state.autoPill = pill && auto;
+    state.hoverOpens = false;
+    state.isPeek = false;
+    cancelHoverOpen();
+    cancelPeekClose();
     if (state.isPill === pill) return;
+    if (pill) saveScroll();
     state.isPill = pill;
     renderShellContent();
+    if (!pill) restoreScroll();
     await invoke("set_pill", { pill }).catch(() => {});
     if (pill) reportView();
     else refreshForPage();
+  }
+
+  // Double-click, P or the hotkey. During a peek the panel is only borrowed: toggling keeps it open.
+  function togglePill() {
+    setPillMode(state.isPeek ? false : !state.isPill);
   }
 
   // ---------- Pages & settings ----------
@@ -1196,7 +1318,7 @@
           <div class="header-controls">
             <button class="icon-btn" id="btn-settings" data-action="settings" title="Settings: pages and monitors" aria-label="Open settings">${icon("sliders")}</button>
             <button class="icon-btn" id="btn-theme" data-action="theme" aria-label="${themeTitle()}" title="${themeTitle()}">${icon(currentTheme() === "dark" ? "sun" : "moon")}</button>
-            <button class="icon-btn ${state.ghostEnabled ? "active" : ""}" id="btn-ghost" data-action="ghost" title="Ghost mode: turn see-through when idle" aria-label="Ghost mode: turn see-through when idle">${icon("ghost")}</button>
+            <button class="icon-btn ${state.ghostEnabled ? "active" : ""}" id="btn-ghost" data-action="ghost" title="Ghost mode: collapse and turn see-through when idle" aria-label="Ghost mode: collapse and turn see-through when idle">${icon("ghost")}</button>
             <button class="icon-btn" id="btn-snap" data-action="snap" aria-label="Move to next corner">${icon("snap")}</button>
             <button class="icon-btn" data-action="pill" title="Collapse (double-click bar or P)" aria-label="Collapse (double-click bar or P)">${icon("minimize")}</button>
             <button class="icon-btn close-btn" data-action="close" title="Close" aria-label="Close">${icon("close")}</button>
@@ -1517,6 +1639,12 @@
     root.addEventListener("click", (e) => {
       const el = e.target.closest("[data-action]");
       if (!el || el.disabled) return;
+      // Aimed at the pill's expand button just as hovering opened the panel: the click would land
+      // on Close. Take it as "keep it open".
+      if (Date.now() - hoverOpenedAt < 600) {
+        state.isPeek = false;
+        return;
+      }
       const fn = ACTIONS[el.dataset.action];
       if (fn) fn(el);
     });
@@ -1531,6 +1659,7 @@
 
     root.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
+      cancelHoverOpen();
       if (e.target.closest("#resize-grip")) {
         resizeOrigin = { x: e.screenX, y: e.screenY, edge: "se" };
       } else if (e.target.closest("#drag-handle") && !e.target.closest("button, [data-action]")) {
@@ -1552,11 +1681,15 @@
       }
       if (e.target.closest("#drag-handle") && !e.target.closest("button, [data-action]")) {
         dragOrigin = null;
-        setPillMode(!state.isPill);
+        togglePill();
       }
     });
 
     window.addEventListener("mousemove", (e) => {
+      // WebKitGTK replays the last mousemove when the cursor leaves: that isn't movement.
+      if (lastMove && lastMove.x === e.screenX && lastMove.y === e.screenY && !e.buttons) return;
+      lastMove = pointer = { x: e.screenX, y: e.screenY };
+      pointerInside = true;
       markActivity();
       if (pageDrag) {
         if (e.buttons & 1) movePageDrag(e);
@@ -1567,6 +1700,7 @@
         if (Math.abs(e.screenX - resizeOrigin.x) >= 3 || Math.abs(e.screenY - resizeOrigin.y) >= 3) {
           const edge = resizeOrigin.edge || "se";
           resizeOrigin = null;
+          state.isPeek = false; // resizing or moving it means they want it open
           invoke("start_resize", { edge }).catch(() => {});
         }
         return;
@@ -1574,6 +1708,8 @@
       if (!dragOrigin) return;
       if (Math.abs(e.screenX - dragOrigin.x) >= 4 || Math.abs(e.screenY - dragOrigin.y) >= 4) {
         dragOrigin = null;
+        state.isPeek = false;
+        state.hoverOpens = false; // don't open a pill that was just dropped somewhere
         invoke("start_drag").catch(() => {});
       }
     });
@@ -1585,17 +1721,14 @@
     });
     window.addEventListener("blur", () => pageDrag && endPageDrag());
 
-    window.addEventListener("mouseenter", markActivity);
     window.addEventListener("mousedown", markActivity);
-    window.addEventListener("mouseleave", scheduleDim);
-
     window.addEventListener("wheel", onWheel, { passive: false });
 
     window.addEventListener("keydown", (e) => {
       markActivity();
       if (e.key === "ArrowRight") switchPage(1);
       else if (e.key === "ArrowLeft") switchPage(-1);
-      else if (e.key.toLowerCase() === "p") setPillMode(!state.isPill);
+      else if (e.key.toLowerCase() === "p") togglePill();
       else if (e.key >= "1" && e.key <= String(Math.min(9, visiblePages().length))) {
         if (state.isPill) setPillMode(false);
         goToPage(Number(e.key) - 1);
@@ -1603,6 +1736,19 @@
     });
 
     listen("hud:notification", handleIncomingNotification);
+
+    // The cursor entered or left the window. From GTK, as WebKitGTK sends no mouseleave.
+    listen("hud:pointer", (inside) => {
+      pointerInside = Boolean(inside);
+      if (pointerInside) {
+        markActivity();
+        return;
+      }
+      cancelHoverOpen();
+      pointer = pointerAtCollapse = null; // coming back counts as a hover, wherever it lands
+      if (!state.isDimmed) scheduleDim();
+      queuePeekClose();
+    });
 
     // Pushed by Python when a watcher sees a change (no polling needed).
     listen("hud:media", (data) => {
@@ -1639,7 +1785,7 @@
     });
 
     listen("hud:control", (cmd) => {
-      if (cmd === "toggle") setPillMode(!state.isPill);
+      if (cmd === "toggle") togglePill();
       else if (cmd === "pill") setPillMode(true);
       else if (cmd === "expand") setPillMode(false);
       else if (cmd === "next") switchPage(1);
@@ -1682,6 +1828,7 @@
     scheduleDim();
 
     every(2000, refreshSystem);
+    every(3000, sampleBackdrop); // only does anything while ghosted, with the GNOME bridge
     every(8000, () => onPage("system")() && refreshQuickToggles());
     every(4000, () => onPage("shortcuts")() && refreshRunningApps());
     every(5000, () => onPage("shortcuts")() && refreshShortcuts()); // cheap: re-reads only if the file changed

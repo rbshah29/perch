@@ -1,6 +1,10 @@
 import Gio from "gi://Gio";
+import GLib from "gi://GLib";
+import Shell from "gi://Shell";
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
+
+Gio._promisify(Shell.Screenshot.prototype, "pick_color");
 
 const DBUS_IFACE = `
 <node>
@@ -26,6 +30,10 @@ const DBUS_IFACE = `
       <arg type="d" direction="in" name="yRatio"/>
       <arg type="i" direction="in" name="margin"/>
       <arg type="b" direction="out" name="moved"/>
+    </method>
+    <method name="SampleBackdrop">
+      <arg type="s" direction="in" name="title"/>
+      <arg type="d" direction="out" name="luminance"/>
     </method>
   </interface>
 </node>
@@ -177,5 +185,51 @@ export default class PerchBridgeExtension extends Extension {
     win.make_above();
     win.stick();
     return true;
+  }
+
+  // Average luminance (0 = black, 1 = white) of the screen just outside the HUD window, so the
+  // HUD can pick ink that reads on whatever is behind it. -1 when it can't tell.
+  async SampleBackdropAsync([title], invocation) {
+    let lum = -1;
+    try {
+      lum = await this._sampleAround(this._findWindowByTitle(title));
+    } catch (e) {
+      lum = -1;
+    }
+    invocation.return_value(new GLib.Variant("(d)", [lum]));
+  }
+
+  async _sampleAround(win) {
+    if (!win) return -1;
+    const r = win.get_frame_rect();
+    const mon = Main.layoutManager.monitors[win.get_monitor()];
+    if (!mon) return -1;
+    const gap = 6;
+    const xs = [r.x + r.width * 0.2, r.x + r.width * 0.5, r.x + r.width * 0.8];
+    const ys = [r.y + r.height * 0.25, r.y + r.height * 0.5, r.y + r.height * 0.75];
+    const points = [
+      ...xs.map((x) => [x, r.y - gap]),
+      ...xs.map((x) => [x, r.y + r.height + gap]),
+      ...ys.map((y) => [r.x - gap, y]),
+      ...ys.map((y) => [r.x + r.width + gap, y]),
+    ].filter(
+      ([x, y]) => x >= mon.x && y >= mon.y && x < mon.x + mon.width && y < mon.y + mon.height
+    );
+    if (!points.length) return -1;
+
+    const shooter = new Shell.Screenshot();
+    const lin = (c) => {
+      const v = c / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    let sum = 0;
+    let n = 0;
+    for (const [x, y] of points) {
+      const [color] = await shooter.pick_color(Math.round(x), Math.round(y));
+      if (!color) continue;
+      sum += 0.2126 * lin(color.red) + 0.7152 * lin(color.green) + 0.0722 * lin(color.blue);
+      n += 1;
+    }
+    return n ? sum / n : -1;
   }
 }

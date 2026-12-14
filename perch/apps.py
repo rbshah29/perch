@@ -54,6 +54,18 @@ def dock_window_via_gnome_bridge(
     return ok and "true" in out
 
 
+def sample_backdrop() -> Optional[float]:
+    """Luminance (0..1) of the desktop just around the HUD, or None if the bridge can't tell."""
+    ok, out = _run_gdbus("SampleBackdrop", "Perch")
+    if not ok:
+        return None
+    try:
+        lum = float(out.strip().strip("(),"))
+    except ValueError:
+        return None
+    return lum if 0.0 <= lum <= 1.0 else None
+
+
 def _try_gnome_bridge_focus(wm_patterns: List[str], title_patterns: List[str]) -> bool:
     combined: List[str] = []
     for p in wm_patterns + title_patterns:
