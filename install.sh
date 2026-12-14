@@ -99,7 +99,8 @@ if [ "$MODE" = "deb" ]; then
     DEB_FILE="$(cat "$SCRIPT_DIR/dist/LATEST")"
     echo "Installing $DEB_FILE via apt (pulls in GTK/WebKit dependencies)..."
     sudo apt-get update -qq || true
-    sudo apt-get install -y --allow-downgrades "$DEB_FILE"
+    # --reinstall: uncommitted changes build with the same version, and apt would skip them.
+    sudo apt-get install -y --allow-downgrades --reinstall "$DEB_FILE"
     echo ""
     echo "Perch installed! Run 'perch' or search \"Perch\" in your apps."
 else
