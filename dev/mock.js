@@ -3,6 +3,8 @@
 //   scenario = normal | stress | empty | loading | error   (default normal)
 //   page     = index or id (system, claude, codex, antigravity, ...)   theme = light | dark
 //   pill = 1   banner = 1   fresh = 1 (no settings.json yet)
+//   ghost = 1 (show the panel in its idle, see-through state)
+//   backdrop = light | dark | none (what the GNOME bridge reports behind it; default: from wall)
 //   monitors = comma-separated monitor ids for the Health page   ptitle = its title
 //   hide = comma-separated items to switch off, as page.item (e.g. system.temp,system.load)
 (() => {
@@ -15,7 +17,24 @@
 
   localStorage.clear();
   localStorage.setItem("hud.theme", q.get("theme") || "light");
-  localStorage.setItem("hud.ghost", "false");
+  localStorage.setItem("hud.ghost", q.get("ghost") === "1" ? "true" : "false");
+  // In frame.html with a wallpaper: let it show through, as the desktop does.
+  if (q.get("wall")) document.documentElement.style.setProperty("--dev-page-bg", "transparent");
+  // What the GNOME bridge would report behind the ghosted HUD (backdrop = light | dark | none).
+  const backdrop = q.get("backdrop") || { light: "light", dark: "dark" }[q.get("wall")];
+  if (q.get("ghost") === "1" && backdrop && backdrop !== "none") document.documentElement.dataset.backdrop = backdrop;
+  if (q.get("ghost") === "1") {
+    // Skip the idle wait (and the fade): keep the shell in its dimmed state.
+    addEventListener("DOMContentLoaded", () => {
+      const st = document.createElement("style");
+      st.textContent = ".hud-shell, .hud-shell > * { transition: none !important; }";
+      document.head.appendChild(st);
+    });
+    new MutationObserver(() => {
+      const shell = document.getElementById("hud-shell");
+      if (shell && !shell.classList.contains("is-dimmed")) shell.classList.add("is-dimmed");
+    }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  }
 
   const normal = {
     get_system_stats: () => ({
@@ -37,6 +56,7 @@
       error: null,
     }),
     check_gnome_bridge: () => true,
+    get_backdrop: () => ({ light: 0.9, dark: 0.02, photo: 0.3 })[q.get("wall")] ?? null,
     get_settings: () => {
       const items = {};
       for (const it of (q.get("hide") || "").split(",").filter(Boolean)) {

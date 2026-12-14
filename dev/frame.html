@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- Dev-only: hosts stress.html in an iframe of exact HUD window size (?w=344&h=244&...rest). -->
+<!-- Dev-only: hosts stress.html in an iframe of exact HUD window size (?w=344&h=244&...rest).
+     wall = grey (default) | light | dark | photo: the desktop behind the HUD, for ghost mode. -->
 <html><head><meta charset="UTF-8"><style>
   html, body { margin: 0; background: #9ca3af; }
   iframe { border: 0; display: block; background: transparent; }
@@ -11,6 +12,12 @@
   const q = new URLSearchParams(location.search);
   const f = document.getElementById("f");
   f.width = q.get("w") || 344; f.height = q.get("h") || 244;
+  const walls = {
+    light: "#f3f4f6",
+    dark: "#1f2430",
+    photo: "linear-gradient(135deg, #f2c94c 0%, #f2994a 30%, #2d6a4f 55%, #1b263b 80%, #e0e1dd 100%)",
+  };
+  if (walls[q.get("wall")]) document.body.style.background = walls[q.get("wall")];
   q.delete("w"); q.delete("h");
   f.src = "stress.html?" + q.toString();
   addEventListener("message", (e) => { document.getElementById("overflow-report").textContent = e.data; });
