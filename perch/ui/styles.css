@@ -289,6 +289,41 @@ html[data-theme="light"][data-backdrop="light"] .hud-shell.is-dimmed {
   --pill-ghost-glow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 3px rgba(45, 36, 36, 0.18);
 }
 
+html[data-heat="hot"],
+html[data-heat="hot"][data-theme] .hud-shell.is-dimmed {
+  --bg: rgba(251, 146, 60, 0.98);
+  --ink: #2a1200;
+  --muted: #4a2200;
+  --faint: #552a05;
+  --line: rgba(42, 18, 0, 0.22);
+  --edge: #c2560c;
+  --hover: rgba(42, 18, 0, 0.10);
+  --press: rgba(42, 18, 0, 0.18);
+  --accent: #6b1d0a;
+  --accent-vivid: #7c2d12;
+  --accent-soft: rgba(124, 45, 18, 0.14);
+  --accent-line: rgba(124, 45, 18, 0.5);
+  --ok: #0b4a22;
+  --ok-soft: rgba(11, 74, 34, 0.16);
+  --warn: #632b00;
+  --danger: #7f0d0d;
+  --danger-soft: rgba(127, 13, 13, 0.12);
+  --danger-line: rgba(127, 13, 13, 0.45);
+  --surface: #ffedd5;
+  --on-ink: #fff7ed;
+  --ink-hover: #4a2200;
+  --bg-ghost: rgba(251, 146, 60, 0.82);
+  --edge-ghost: rgba(194, 86, 12, 0.7);
+  --muted-ghost: #4a2200;
+  --faint-ghost: #552a05;
+  --line-ghost: rgba(42, 18, 0, 0.22);
+  --halo-ghost: none;
+  --pill-ghost: linear-gradient(180deg, rgba(253, 164, 84, 0.94), rgba(251, 146, 60, 0.88));
+  --pill-ghost-edge: rgba(194, 86, 12, 0.7);
+  --pill-ghost-glow: inset 0 1px 0 rgba(255, 237, 213, 0.6), 0 1px 3px rgba(42, 18, 0, 0.3);
+  color-scheme: light;
+}
+
 .hud-shell.is-alerting {
   border-color: var(--ok);
   animation: alertRing 1.4s ease-in-out infinite;

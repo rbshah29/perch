@@ -58,6 +58,8 @@ perch --version
 
 Bind `perch --toggle` to a keyboard shortcut in your desktop settings for quick access.
 
+When the CPU goes above 80°C, all of Perch turns orange as a warning. It goes back to normal once the CPU has stayed below 80°C for about 6 seconds.
+
 ## Settings and monitors
 
 Click the sliders button in the header, or run `perch --settings`, to open the settings window. Changes save to `~/.config/perch/settings.json` and show up in the widget right away.

@@ -38,7 +38,7 @@
 
   const normal = {
     get_system_stats: () => ({
-      cpuPercent: 23 + Math.random() * 20, cpuCores: 14, cpuTempC: 81, ramPercent: 61,
+      cpuPercent: 23 + Math.random() * 20, cpuCores: 14, cpuTempC: Number(q.get("temp") || 62), ramPercent: 61,
       ramUsedGb: 9.7, ramTotalGb: 15.6, load1m: 1.42, swapUsedGb: 0.3, uptimeSecs: 3 * 3600 + 720,
       diskPercent: 69.6, diskFreeGb: 224, diskTotalGb: 776,
     }),

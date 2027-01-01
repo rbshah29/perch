@@ -27,8 +27,10 @@
     const saved = localStorage.getItem("hud.theme");
     const dark = saved ? saved === "dark" : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (localStorage.getItem("hud.heat") === "hot") document.documentElement.dataset.heat = "hot";
+    else delete document.documentElement.dataset.heat;
   }
-  window.addEventListener("storage", (e) => e.key === "hud.theme" && applyTheme());
+  window.addEventListener("storage", (e) => (e.key === "hud.theme" || e.key === "hud.heat") && applyTheme());
 
   // ---------- Saving ----------
 

@@ -2,6 +2,7 @@
 
 :root { --page-bg: #f7f5f5; }
 [data-theme="dark"] { --page-bg: #020202; }
+html[data-heat="hot"] { --page-bg: #fb923c; }
 
 html,
 body.settings-window,

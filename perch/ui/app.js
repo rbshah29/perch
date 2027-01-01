@@ -1269,6 +1269,31 @@
     }
   }
 
+  const HEAT_LIMIT_C = 80;
+  const HEAT_CLEAR_READINGS = 3;
+  let isHot = false;
+  let coolReadings = 0;
+
+  function setHot(hot) {
+    isHot = hot;
+    coolReadings = 0;
+    if (hot) document.documentElement.dataset.heat = "hot";
+    else delete document.documentElement.dataset.heat;
+    localStorage.setItem("hud.heat", hot ? "hot" : "");
+  }
+
+  function updateHeat(tempC) {
+    const known = typeof tempC === "number";
+    if (known && tempC > HEAT_LIMIT_C) {
+      coolReadings = 0;
+      if (!isHot) setHot(true);
+    } else if (isHot && known && tempC === HEAT_LIMIT_C) {
+      coolReadings = 0;
+    } else if (isHot && ++coolReadings >= HEAT_CLEAR_READINGS) {
+      setHot(false);
+    }
+  }
+
   // ---------- Height tiers ----------
   // Extra details carry class "tall" and appear once the window has room for them;
   // "short-only" bits are their compact stand-ins. Pure CSS swap: no re-render on resize.
@@ -1558,6 +1583,7 @@
     try {
       const stats = await invoke("get_system_stats");
       state.sys = stats;
+      updateHeat(stats.cpuTempC);
       state.cpuHistory.push(stats.cpuPercent);
       if (state.cpuHistory.length > 28) state.cpuHistory.shift();
       if (state.isPill || onPage("system")()) render();
@@ -1796,6 +1822,7 @@
 
   async function init() {
     applyTheme();
+    setHot(false);
     syncHeightTier();
     window.addEventListener("resize", () => {
       syncHeightTier();
