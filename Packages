@@ -1,5 +1,5 @@
 Package: perch
-Version: 0.8.0+git21
+Version: 0.8.0+git22
 Architecture: all
 Maintainer: Rutvik <rutvik@local>
 Installed-Size: 808
@@ -7,11 +7,11 @@ Depends: python3 (>= 3.8), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-
 Recommends: wmctrl, xdotool, pulseaudio-utils | wireplumber
 Conflicts: corner-hud
 Replaces: corner-hud
-Filename: pool/main/perch_0.8.0+git21_all.deb
-Size: 238528
-MD5sum: 27103e54c57d576015ac2c366be622f5
-SHA1: f745c27b471e6ab932beb632f7e96403968ad934
-SHA256: 60a26e03de1f1098e3e672d7b0257e739cd271fcef522125c8c1cc8698660b3d
+Filename: pool/main/perch_0.8.0+git22_all.deb
+Size: 239142
+MD5sum: 73e6987b4632441cdc21776f5f349d2e
+SHA1: 562ebc888e7758d7cb4fdb8bb9e36688c988ef18
+SHA256: f9870004d4598c3a6f06acd8005be4fbf3ab766b2b0ce283c548d690e0ab6521
 Section: utils
 Priority: optional
 Homepage: https://github.com/rbshah29/perch
