@@ -2,7 +2,7 @@
 // Query params:
 //   scenario = normal | stress | empty | loading | error   (default normal)
 //   page     = index or id (system, claude, codex, antigravity, ...)
-//   pill = 1   banner = 1   fresh = 1 (no settings.json yet)
+//   pill = 1   metrics = comma-separated numbers for the pill   banner = 1   fresh = 1 (no settings.json yet)
 //   ghost = 1 (with pill = 1: the idle, slightly see-through bar)
 //   monitors = comma-separated monitor ids for the Health page   ptitle = its title
 //   hide = comma-separated items to switch off, as page.item (e.g. system.temp,system.load)
@@ -61,7 +61,7 @@
       const pages = PAGE_ORDER.map((id) => ({ id, on: true }));
       const mons = (q.get("monitors") || "net,diskio,iowait,failedunits,updates,reboot").split(",").filter(Boolean);
       pages.splice(1, 0, { id: "custom-health", custom: true, on: true, title: q.get("ptitle") || "Health", widgets: mons });
-      return { settings: { pages, items, pill: ["cpu", "ram", "codex"] }, error: null };
+      return { settings: { pages, items, pill: (q.get("metrics") || "cpu,ram,claude").split(",") }, error: null };
     },
     save_settings: (a) => ({ settings: a.settings, error: null, path: "/home/dev/.config/perch/settings.json" }),
     open_settings: () => null,

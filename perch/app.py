@@ -56,10 +56,10 @@ from .system import SystemMonitor, detect_running_apps  # noqa: E402
 # Sizes must match MIN_SIZE / DEFAULT_SIZE / MAX_WIDTH in ui/app.js
 MIN_W = 304
 MIN_H = 220
-DEFAULT_W = 344
+DEFAULT_W = 420
 DEFAULT_H = 388
 MAX_W = 720
-PILL_MAX_W = 396
+PILL_MAX_W = 420
 DEFAULT_MAX_H = 1200
 PILL_H = 48
 SNAP_MARGIN = 14

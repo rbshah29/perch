@@ -7,7 +7,7 @@ OUT="${1:?usage: shoot.sh <out-dir>}"
 mkdir -p "$OUT"
 PROFILE="$(mktemp -d)"; trap 'rm -rf "$PROFILE"' EXIT
 CHROME="${CHROME:-google-chrome}"
-SIZES="${SIZES:-304x220 344x388 700x480}"
+SIZES="${SIZES:-304x220 420x388 700x480}"
 SCENARIOS="${SCENARIOS:-normal stress empty}"
 run() { "$CHROME" --headless=new --disable-gpu --no-first-run --user-data-dir="$PROFILE" \
           --allow-file-access-from-files --virtual-time-budget=3000 "$@" 2>/dev/null; }

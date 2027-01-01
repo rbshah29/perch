@@ -530,7 +530,7 @@ code {
 
 .pill-slot { display: flex; align-items: center; flex: 1; min-width: 0; }
 
-.pill-metrics { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; overflow: hidden; }
+.pill-metrics { flex: 1; min-width: 0; padding-right: 8px; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; white-space: nowrap; overflow: hidden; }
 .pill-metrics span { color: var(--text-2); font-size: 11px; }
 .pill-metrics b { margin-left: 4px; font-size: 12px; font-weight: 600; color: var(--text); }
 
@@ -919,7 +919,16 @@ html.is-page-dragging * { cursor: grabbing !important; }
   .meter .big { font-size: 15px; }
 }
 
+@media (max-width: 300px) {
+  .pill-bar { padding: 0 4px 0 10px; gap: 6px; }
+  .pill-bar .icon-btn { width: 24px; }
+  .pill-metrics { gap: 6px; padding-right: 0; }
+  .pill-metrics b { margin-left: 2px; }
+}
+
 @media (max-width: 260px) {
+  .pill-metrics span { font-size: 10px; }
+  .pill-metrics b { font-size: 11px; }
   .meter { grid-template-columns: minmax(0, 1fr); }
   .meter .big { text-align: left; }
   .toolbar .ctl, .segmented button { padding: 0 7px; }

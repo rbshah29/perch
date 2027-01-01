@@ -7,7 +7,7 @@ OUT="${1:?usage: shoot-alerts.sh <out-dir>}"; mkdir -p "$OUT"
 PROFILE="$(mktemp -d)"; trap 'rm -rf "$PROFILE"' EXIT
 run() { google-chrome --headless=new --disable-gpu --no-first-run --user-data-dir="$PROFILE" \
           --allow-file-access-from-files --virtual-time-budget=3000 "$@" 2>/dev/null; }
-for size in ${SIZES:-304x220 344x388 700x480}; do
+for size in ${SIZES:-304x220 420x388 700x480}; do
   w="${size%x*}"; h="${size#*x}"
   for wall in light dark; do
     for alerts in 0 1 50 long; do

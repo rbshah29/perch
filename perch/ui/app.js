@@ -10,7 +10,7 @@
 
   const GHOST_IDLE_MS = 12000; // 12 seconds of inactivity
   const MIN_SIZE = { width: 304, height: 220 };
-  const DEFAULT_SIZE = { width: 344, height: 388 };
+  const DEFAULT_SIZE = { width: 420, height: 388 };
   const WIDE_SIZE = { width: 640, height: 480 };
   const MAX_WIDTH = 720;
   const CPU_HISTORY = 30; // readings on the CPU chart, 2 s apart
@@ -49,10 +49,14 @@
 
   function loadSavedSize() {
     try {
+      const moved = localStorage.getItem("hud.widthMoved");
+      localStorage.setItem("hud.widthMoved", "1");
       const raw = localStorage.getItem("hud.size");
       if (raw) {
         const s = JSON.parse(raw);
         if (typeof s.width === "number" && typeof s.height === "number") {
+          // Once: windows still at the old default width move to the new one.
+          if (s.width === 344 && !moved) s.width = DEFAULT_SIZE.width;
           return {
             width: Math.max(MIN_SIZE.width, Math.min(MAX_WIDTH, Math.round(s.width))),
             height: Math.max(MIN_SIZE.height, Math.min(DEFAULT_MAX_HEIGHT, Math.round(s.height))),
