@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const { invoke, icon, escapeHtml, PAGE_DEFS, PILL_METRICS, MAX_PILL, DEFAULT_MONITOR_CONFIG, normalizeSettings, pageTitle, newCustomId } =
+  const { invoke, icon, escapeHtml, PAGE_DEFS, PILL_METRICS, MAX_PILL, DEFAULT_MONITOR_CONFIG, DOCK_PRESETS, normalizeSettings, pageTitle, newCustomId, setupTooltips } =
     window.Perch;
 
   const state = {
@@ -14,6 +14,9 @@
     target: null, // custom page that "Add" puts monitors on
     query: "",
     loaded: false,
+    ghost: localStorage.getItem("hud.ghost") !== "false",
+    dockIdx: null, // just picked here, before the widget reports back
+    testSlack: true,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -21,16 +24,53 @@
   const customPages = () => state.settings.pages.filter((p) => p.custom);
   const pageOf = (monitorId) => customPages().find((p) => p.widgets.includes(monitorId));
 
-  // ---------- Theme: same choice as the HUD (shared localStorage) ----------
+  // ---------- Shared with the HUD (same localStorage) ----------
 
-  function applyTheme() {
-    const saved = localStorage.getItem("hud.theme");
-    const dark = saved ? saved === "dark" : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  function applyHeat() {
     if (localStorage.getItem("hud.heat") === "hot") document.documentElement.dataset.heat = "hot";
     else delete document.documentElement.dataset.heat;
   }
-  window.addEventListener("storage", (e) => (e.key === "hud.theme" || e.key === "hud.heat") && applyTheme());
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === "hud.heat") applyHeat();
+    else if (e.key === "hud.dock" || e.key === "hud.ghost") {
+      state.dockIdx = null;
+      state.ghost = localStorage.getItem("hud.ghost") !== "false";
+      keepFocus(renderBehavior);
+    }
+  });
+
+  function savedDock() {
+    try {
+      return JSON.parse(localStorage.getItem("hud.dock")) || DOCK_PRESETS[0].pos;
+    } catch {
+      return DOCK_PRESETS[0].pos;
+    }
+  }
+
+  // The spot the widget is docked at, or -1 when it was dragged somewhere in between.
+  function dockIndex() {
+    const d = savedDock();
+    const near = (a, b) => Math.abs(a - b) <= 0.03;
+    return DOCK_PRESETS.findIndex(({ pos }) => near(pos.xRatio, d.xRatio) && near(pos.yRatio, d.yRatio));
+  }
+
+  function renderBehavior() {
+    const ghost = state.ghost;
+    const at = state.dockIdx === null ? dockIndex() : state.dockIdx;
+    const row = (id, label, help, control) =>
+      `<div class="cat-item"><div class="cat-text"><b id="${id}">${label}</b><span>${help}</span></div><div class="cat-state">${control}</div></div>`;
+    $("behavior").innerHTML = [
+      row("b-ghost", "Ghost mode", "After 12 seconds idle, shrink to the small bar and turn slightly see-through. Hover it to open again.",
+        `<button class="switch" role="switch" aria-checked="${ghost}" aria-labelledby="b-ghost" data-act="ghost" data-key="ghost"></button>`),
+      row("b-dock", "Position", "You can also drag the widget by its header; it snaps to the nearest edge.",
+        `<select data-act="dock" data-key="dock" aria-labelledby="b-dock">${at < 0 ? `<option value="" selected>Custom</option>` : ""}${DOCK_PRESETS
+          .map((p, i) => `<option value="${i}" ${i === at ? "selected" : ""}>${p.label}</option>`)
+          .join("")}</select>`),
+      row("b-test", "Test notification", "Send a sample alert to check how it looks.",
+        `<button class="ctl sm" data-act="test" data-key="test">Send test</button>`),
+    ].join("");
+  }
 
   // ---------- Saving ----------
 
@@ -106,18 +146,18 @@
           <li class="sp ${p.on ? "" : "is-off"}">
             <div class="sp-row">
               <button class="switch" role="switch" aria-checked="${p.on}" data-act="toggle" data-id="${p.id}" data-key="toggle:${p.id}"
-                aria-label="Show ${escapeHtml(title)}" title="${lastOn ? "At least one page stays on" : p.on ? "Hide this page" : "Show this page"}" ${lastOn ? "disabled" : ""}></button>
+                aria-label="Show ${escapeHtml(title)}" data-tip="${lastOn ? "At least one page stays on" : p.on ? "Hide this page" : "Show this page"}" ${lastOn ? "disabled" : ""}></button>
               <div class="sp-title">${titleHtml}</div>
               <span class="sp-meta ${missing ? "warn" : ""}">${missing ? "not installed" : itemCount(p)}</span>
               <div class="sp-actions">
                 <button class="ctl sm sp-expand" data-act="expand" data-id="${p.id}" data-key="expand:${p.id}" aria-expanded="${open}">
                   ${p.custom ? "Monitors" : "Contents"}${icon(open ? "chevUp" : "chevDown")}
                 </button>
-                <button class="icon-btn" data-act="move" data-dir="-1" data-id="${p.id}" data-key="up:${p.id}" aria-label="Move ${escapeHtml(title)} up" title="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrowUp")}</button>
-                <button class="icon-btn" data-act="move" data-dir="1" data-id="${p.id}" data-key="down:${p.id}" aria-label="Move ${escapeHtml(title)} down" title="Move down" ${i === pages.length - 1 ? "disabled" : ""}>${icon("arrowDown")}</button>
+                <button class="icon-btn" data-act="move" data-dir="-1" data-id="${p.id}" data-key="up:${p.id}" aria-label="Move ${escapeHtml(title)} up" data-tip="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrowUp")}</button>
+                <button class="icon-btn" data-act="move" data-dir="1" data-id="${p.id}" data-key="down:${p.id}" aria-label="Move ${escapeHtml(title)} down" data-tip="Move down" ${i === pages.length - 1 ? "disabled" : ""}>${icon("arrowDown")}</button>
                 ${
                   p.custom
-                    ? `<button class="icon-btn close-btn" data-act="delete" data-id="${p.id}" data-key="delete:${p.id}" aria-label="Delete ${escapeHtml(title)}" title="Delete page">${icon("trash")}</button>`
+                    ? `<button class="icon-btn close-btn" data-act="delete" data-id="${p.id}" data-key="delete:${p.id}" aria-label="Delete ${escapeHtml(title)}" data-tip="Delete page">${icon("trash")}</button>`
                     : ""
                 }
               </div>
@@ -145,9 +185,9 @@
         return `
           <li class="sp-widget">
             <span>${escapeHtml(title)}${m ? `<small>${escapeHtml(m.group)}</small>` : ""}</span>
-            <button class="icon-btn" data-act="wmove" data-dir="-1" data-id="${p.id}" data-w="${w}" data-key="wup:${w}" aria-label="Move ${escapeHtml(title)} up" title="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrowUp")}</button>
-            <button class="icon-btn" data-act="wmove" data-dir="1" data-id="${p.id}" data-w="${w}" data-key="wdown:${w}" aria-label="Move ${escapeHtml(title)} down" title="Move down" ${i === p.widgets.length - 1 ? "disabled" : ""}>${icon("arrowDown")}</button>
-            <button class="icon-btn close-btn" data-act="wremove" data-id="${p.id}" data-w="${w}" data-key="wrm:${w}" aria-label="Remove ${escapeHtml(title)}" title="Remove from this page">${icon("close")}</button>
+            <button class="icon-btn" data-act="wmove" data-dir="-1" data-id="${p.id}" data-w="${w}" data-key="wup:${w}" aria-label="Move ${escapeHtml(title)} up" data-tip="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrowUp")}</button>
+            <button class="icon-btn" data-act="wmove" data-dir="1" data-id="${p.id}" data-w="${w}" data-key="wdown:${w}" aria-label="Move ${escapeHtml(title)} down" data-tip="Move down" ${i === p.widgets.length - 1 ? "disabled" : ""}>${icon("arrowDown")}</button>
+            <button class="icon-btn close-btn" data-act="wremove" data-id="${p.id}" data-w="${w}" data-key="wrm:${w}" aria-label="Remove ${escapeHtml(title)}" data-tip="Remove from this page">${icon("close")}</button>
           </li>`;
       })
       .join("");
@@ -177,13 +217,13 @@
       const home = pageOf(m.id);
       let ctl;
       if (home && target && home.id === target.id) {
-        ctl = `<button class="ctl sm on" data-act="cat-remove" data-w="${m.id}" data-key="cat:${m.id}" title="Remove from ${escapeHtml(home.title)}" aria-label="Added to ${escapeHtml(home.title)}: remove">${icon("check")}Added</button>`;
+        ctl = `<button class="ctl sm on" data-act="cat-remove" data-w="${m.id}" data-key="cat:${m.id}" data-tip="Remove from ${escapeHtml(home.title)}" aria-label="Added to ${escapeHtml(home.title)}: remove">${icon("check")}Added</button>`;
       } else if (home) {
         ctl = `<span class="label">On ${escapeHtml(home.title)}</span>${
-          target ? `<button class="ctl sm" data-act="cat-add" data-w="${m.id}" data-key="cat:${m.id}" title="Move to ${escapeHtml(target.title)}">Move here</button>` : ""
+          target ? `<button class="ctl sm" data-act="cat-add" data-w="${m.id}" data-key="cat:${m.id}" data-tip="Move to ${escapeHtml(target.title)}">Move here</button>` : ""
         }`;
       } else {
-        ctl = `<button class="ctl sm" data-act="cat-add" data-w="${m.id}" data-key="cat:${m.id}" title="Add to ${escapeHtml(target ? target.title : "a new page")}">${icon("plus")}Add</button>`;
+        ctl = `<button class="ctl sm" data-act="cat-add" data-w="${m.id}" data-key="cat:${m.id}" data-tip="Add to ${escapeHtml(target ? target.title : "a new page")}">${icon("plus")}Add</button>`;
       }
       return `
         <div class="cat-item">
@@ -214,7 +254,7 @@
         const on = pill.includes(key);
         const full = !on && pill.length >= MAX_PILL;
         return `<button class="ctl sm ${on ? "on" : ""}" data-act="pill" data-m="${key}" data-key="pill:${key}" aria-pressed="${on}" ${full ? "disabled" : ""}
-          title="${full ? `Up to ${MAX_PILL}: turn one off first` : ""}">${on ? icon("check") : ""}${label}</button>`;
+          data-tip="${full ? `Up to ${MAX_PILL}: turn one off first` : ""}">${on ? icon("check") : ""}${label}</button>`;
       })
       .join("");
   }
@@ -315,7 +355,7 @@
     "add-here": (el) => {
       state.target = el.dataset.id;
       renderCatalog();
-      $("monitors-section").scrollIntoView({ behavior: "smooth", block: "start" });
+      $("monitors-section").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       $("cat-search").focus({ preventScroll: true });
     },
     "cat-add": (el) => addMonitor(el.dataset.w),
@@ -359,12 +399,21 @@
       update({ monitor: DEFAULT_MONITOR_CONFIG });
       renderOptions();
     },
+    ghost: () => {
+      state.ghost = !state.ghost;
+      keepFocus(renderBehavior);
+      invoke("set_ghost", { on: state.ghost }).catch((err) => setStatus(err.message, true));
+    },
+    test: () => {
+      invoke("trigger_test_notification", { appKind: state.testSlack ? "slack" : "chrome" }).catch((err) => setStatus(err.message, true));
+      state.testSlack = !state.testSlack;
+    },
     close: () => invoke("close_window").catch(() => window.close()),
   };
 
   document.addEventListener("click", (e) => {
     const el = e.target.closest("[data-act]");
-    if (!el || el.disabled || el.tagName === "INPUT") return;
+    if (!el || el.disabled || el.tagName === "INPUT" || el.tagName === "SELECT") return;
     const fn = ACTIONS[el.dataset.act];
     if (fn) fn(el);
   });
@@ -392,7 +441,12 @@
   });
 
   document.addEventListener("change", (e) => {
-    if (e.target.id === "target-select") {
+    if (e.target.dataset.act === "dock") {
+      if (e.target.value === "") return;
+      state.dockIdx = Number(e.target.value);
+      invoke("dock_window", DOCK_PRESETS[state.dockIdx].pos).catch((err) => setStatus(err.message, true));
+      keepFocus(renderBehavior);
+    } else if (e.target.id === "target-select") {
       state.target = e.target.value;
       keepFocus(renderCatalog);
     } else if (e.target.dataset.act === "rename") {
@@ -407,7 +461,9 @@
   // ---------- Start ----------
 
   async function init() {
-    applyTheme();
+    applyHeat();
+    setupTooltips();
+    renderBehavior();
     renderAll();
     const [res, catalog, detected] = await Promise.all([
       invoke("get_settings").catch((err) => ({ error: err.message })),

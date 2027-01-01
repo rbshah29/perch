@@ -1,10 +1,9 @@
 // Dev-only stand-in for the Python bridge, so the HUD UI can be opened in a normal browser.
 // Query params:
 //   scenario = normal | stress | empty | loading | error   (default normal)
-//   page     = index or id (system, claude, codex, antigravity, ...)   theme = light | dark
+//   page     = index or id (system, claude, codex, antigravity, ...)
 //   pill = 1   banner = 1   fresh = 1 (no settings.json yet)
-//   ghost = 1 (show the panel in its idle, see-through state)
-//   backdrop = light | dark | none (what the GNOME bridge reports behind it; default: from wall)
+//   ghost = 1 (with pill = 1: the idle, slightly see-through bar)
 //   monitors = comma-separated monitor ids for the Health page   ptitle = its title
 //   hide = comma-separated items to switch off, as page.item (e.g. system.temp,system.load)
 (() => {
@@ -16,13 +15,9 @@
   const PAGE_IDS = ["system", "custom-health", ...PAGE_ORDER.slice(1)]; // as shown, Health page second
 
   localStorage.clear();
-  localStorage.setItem("hud.theme", q.get("theme") || "light");
   localStorage.setItem("hud.ghost", q.get("ghost") === "1" ? "true" : "false");
   // In frame.html with a wallpaper: let it show through, as the desktop does.
   if (q.get("wall")) document.documentElement.style.setProperty("--dev-page-bg", "transparent");
-  // What the GNOME bridge would report behind the ghosted HUD (backdrop = light | dark | none).
-  const backdrop = q.get("backdrop") || { light: "light", dark: "dark" }[q.get("wall")];
-  if (q.get("ghost") === "1" && backdrop && backdrop !== "none") document.documentElement.dataset.backdrop = backdrop;
   if (q.get("ghost") === "1") {
     // Skip the idle wait (and the fade): keep the shell in its dimmed state.
     addEventListener("DOMContentLoaded", () => {
@@ -56,7 +51,6 @@
       error: null,
     }),
     check_gnome_bridge: () => true,
-    get_backdrop: () => ({ light: 0.9, dark: 0.02, photo: 0.3 })[q.get("wall")] ?? null,
     get_settings: () => {
       const items = {};
       for (const it of (q.get("hide") || "").split(",").filter(Boolean)) {
@@ -107,6 +101,11 @@
         sinks: [{ name: "s1", label: "Speakers", active: true }, { name: "s2", label: "WH-1000XM5", active: false }],
       },
     }),
+    set_volume: (a) => {
+      const ma = table.get_media_audio();
+      window.__volumeCalls = [...(window.__volumeCalls || []), a.percent];
+      return { ...ma, output: { ...ma.output, volume: a.percent, muted: false } };
+    },
     get_dev_status: () => ({
       ports: [
         { port: 3000, label: "web", up: true, http: true }, { port: 5432, label: "postgres", up: true },
@@ -194,6 +193,11 @@
     get_media_audio: () => ({ media: { hasPlayer: false }, mic: {}, output: { volume: null, sinks: [], sinkCount: 0 } }),
     get_dev_status: () => ({ ports: [], docker: { available: false, error: "Docker is not installed" } }),
   };
+
+  for (const [id, seed] of [["net", 3], ["diskio", 7], ["iowait", 11]]) {
+    const m = window.__MOCK_METRICS && window.__MOCK_METRICS[id];
+    if (m) m.spark = Array.from({ length: 30 }, (_, i) => 45 + 30 * Math.sin((i + seed) / 2.3) + 15 * Math.sin(i * seed));
+  }
 
   const table = { normal, stress, empty }[scenario] || normal;
 

@@ -60,6 +60,8 @@ Bind `perch --toggle` to a keyboard shortcut in your desktop settings for quick 
 
 When the CPU goes above 80°C, all of Perch turns orange as a warning. It goes back to normal once the CPU has stayed below 80°C for about 6 seconds.
 
+To switch pages, click a dot, press Left or Right, or scroll over the footer. A touchpad swipe or a sideways drag works too. Scrolling over the page scrolls its content. Drag the bottom-right corner to resize; wider windows use two columns.
+
 ## Settings and monitors
 
 Click the sliders button in the header, or run `perch --settings`, to open the settings window. Changes save to `~/.config/perch/settings.json` and show up in the widget right away.
@@ -75,6 +77,7 @@ Click the sliders button in the header, or run `perch --settings`, to open the s
   - **Security & maintenance:** pending and security updates, reboot required, logged-in users, certificate expiry, NTP sync
   - **Containers:** Docker container CPU and memory
   - **Your own checks:** HTTP health checks, and command output for app or business metrics
+- **Behavior:** ghost mode (shrink to the small bar when idle), position on the screen, and a test notification.
 - **Collapsed bar:** pick up to three metrics.
 
 Everything runs as your user, without root. A few things aren't included:

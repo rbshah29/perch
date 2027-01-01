@@ -1,0 +1,79 @@
+:root {
+  color-scheme: dark;
+
+  --bg-top: rgba(26, 29, 41, 0.98);
+  --bg-bottom: rgba(20, 22, 31, 0.98);
+  --page-top: #1a1d29;
+  --page-bottom: #14161f;
+  --pill-top: rgba(26, 29, 41, 0.9);
+  --pill-bottom: rgba(20, 22, 31, 0.88);
+
+  --card: #212534;
+  --card-hover: #2a2f41;
+  --card-press: #323850;
+  --raised: #2a2f41;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --track: rgba(255, 255, 255, 0.09);
+
+  --text: #eceef6;
+  --text-2: #a3a9bf;
+  --text-inverse: #14161f;
+  --text-strong-hover: #ffffff;
+  --dot-idle: #646b85;
+
+  --accent-from: #8fa8ff;
+  --accent-to: #b79cff;
+  --accent: linear-gradient(90deg, var(--accent-from), var(--accent-to));
+
+  --success: #6fd6a8;
+  --success-soft: rgba(111, 214, 168, 0.14);
+  --success-line: rgba(111, 214, 168, 0.5);
+  --warning: #f2c078;
+  --warning-soft: rgba(242, 192, 120, 0.12);
+  --warning-line: rgba(242, 192, 120, 0.35);
+  --error: #f08a93;
+  --error-soft: rgba(240, 138, 147, 0.14);
+  --error-line: rgba(240, 138, 147, 0.45);
+
+  --shadow-panel: 0 1px 3px rgba(8, 9, 14, 0.4);
+  --shadow-float: 0 4px 14px rgba(8, 9, 14, 0.45);
+}
+
+html[data-heat="hot"] {
+  color-scheme: light;
+
+  --bg-top: rgba(253, 160, 78, 0.98);
+  --bg-bottom: rgba(251, 146, 60, 0.98);
+  --page-top: #fda04e;
+  --page-bottom: #fb923c;
+  --pill-top: rgba(253, 160, 78, 0.94);
+  --pill-bottom: rgba(251, 146, 60, 0.92);
+
+  --card: #fdb878;
+  --card-hover: #fec48d;
+  --card-press: #fed0a3;
+  --raised: #ffe3c7;
+  --border: rgba(42, 18, 0, 0.16);
+  --border-strong: rgba(42, 18, 0, 0.32);
+  --track: rgba(42, 18, 0, 0.16);
+
+  --text: #2a1200;
+  --text-2: #552a05;
+  --text-inverse: #fff7ed;
+  --text-strong-hover: #4a2200;
+  --dot-idle: #8a4a14;
+
+  --accent-from: #7c2d12;
+  --accent-to: #6b1d4a;
+
+  --success: #0b4a22;
+  --success-soft: rgba(11, 74, 34, 0.16);
+  --success-line: rgba(11, 74, 34, 0.5);
+  --warning: #632b00;
+  --warning-soft: rgba(99, 43, 0, 0.12);
+  --warning-line: rgba(99, 43, 0, 0.4);
+  --error: #7f0d0d;
+  --error-soft: rgba(127, 13, 13, 0.12);
+  --error-line: rgba(127, 13, 13, 0.45);
+}

@@ -366,16 +366,6 @@ def _switch_sink(name: str) -> None:
         pass
 
 
-def cycle_audio_output() -> dict:
-    sinks = _list_pactl_sinks()
-    if len(sinks) >= 2 and shutil.which("pactl"):
-        cur = _get_output_status().get("name", "")
-        names = [s["name"] for s in sinks]
-        nxt = names[(names.index(cur) + 1) % len(names)] if cur in names else names[0]
-        _switch_sink(nxt)
-    return get_media_and_audio()
-
-
 def set_audio_output(name: str) -> dict:
     # Only accept a sink that actually exists (the name comes from the UI).
     if shutil.which("pactl") and any(s["name"] == name for s in _list_pactl_sinks()):
@@ -383,24 +373,24 @@ def set_audio_output(name: str) -> dict:
     return get_media_and_audio()
 
 
-def adjust_output_volume(delta: int) -> dict:
-    sign = "+" if delta >= 0 else "-"
-    amt = abs(int(delta))
+def set_output_volume(percent: int) -> dict:
+    """Set the default output to 0-150% and unmute it."""
+    pct = max(0, min(150, int(percent)))
     if shutil.which("pactl"):
-        subprocess.run(
-            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{sign}{amt}%"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=1.2,
-            check=False,
-        )
+        cmds = [
+            ["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"],
+            ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"],
+        ]
     elif shutil.which("wpctl"):
+        cmds = [
+            ["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", f"{pct}%"],
+            ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+        ]
+    else:
+        cmds = []
+    for cmd in cmds:
         subprocess.run(
-            ["wpctl", "set-volume", "-l", "1.2", "@DEFAULT_AUDIO_SINK@", f"{amt}%{sign}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=1.2,
-            check=False,
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.2, check=False
         )
     return get_media_and_audio()
 

@@ -68,7 +68,7 @@
     },
     media: { title: "Media & Call", items: [["player", "Now playing"], ["audio", "Mic & volume"], ["outputs", "Output devices"]] },
     dev: { title: "Dev Status", items: [["ports", "Ports"], ["containers", "Containers"]] },
-    alerts: { title: "Alerts", items: [["controls", "Focus & Test buttons"]] },
+    alerts: { title: "Alerts", items: [["controls", "Focus button"]] },
   };
   const DEFAULT_ORDER = ["system", "shortcuts", "claude", "codex", "antigravity", "media", "dev", "alerts"];
   const PILL_METRICS = { cpu: "CPU", ram: "RAM", temp: "Temp", disk: "Disk", load: "Load", claude: "Claude", codex: "Codex" };
@@ -173,10 +173,6 @@
     code: `<path d="m8 8-5 4 5 4M16 8l5 4-5 4"/>`,
     calendar: `<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>`,
     android: `<path d="M5 15a7 7 0 0 1 14 0v3H5v-3z"/><path d="M8 9.5 6.5 7M16 9.5 17.5 7"/><circle cx="9.5" cy="13.5" r=".6"/><circle cx="14.5" cy="13.5" r=".6"/>`,
-    sun: `<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>`,
-    moon: `<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>`,
-    ghost: `<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>`,
-    snap: `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="13" y="7" width="4" height="4" rx="1" fill="currentColor"/>`,
     minimize: `<path d="M6 12h12"/>`,
     expand: `<rect x="5" y="5" width="14" height="14" rx="2"/>`,
     close: `<path d="M7 7l10 10M17 7 7 17"/>`,
@@ -198,6 +194,8 @@
     arrowDown: `<path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/>`,
     trash: `<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>`,
     search: `<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>`,
+    external: `<path d="M9 6H6v12h12v-3M13 5h6v6M19 5l-8 8"/>`,
+    bell: `<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15L6 16zM10 21h4"/>`,
     check: `<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
     pulse: `<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>`,
     headphones: `<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.5" y="14" width="4" height="6" rx="1.5"/><rect x="16.5" y="14" width="4" height="6" rx="1.5"/>`,
@@ -205,8 +203,144 @@
 
   const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
 
+  const DOCK_PRESETS = [
+    { label: "Top right", pos: { edge: "right", xRatio: 1, yRatio: 0 } },
+    { label: "Right edge", pos: { edge: "right", xRatio: 1, yRatio: 0.5 } },
+    { label: "Bottom right", pos: { edge: "right", xRatio: 1, yRatio: 1 } },
+    { label: "Bottom edge", pos: { edge: "bottom", xRatio: 0.5, yRatio: 1 } },
+    { label: "Bottom left", pos: { edge: "left", xRatio: 0, yRatio: 1 } },
+    { label: "Left edge", pos: { edge: "left", xRatio: 0, yRatio: 0.5 } },
+    { label: "Top left", pos: { edge: "left", xRatio: 0, yRatio: 0 } },
+    { label: "Top edge", pos: { edge: "top", xRatio: 0.5, yRatio: 0 } },
+  ];
+
+  // ---------- In-place updates ----------
+  // Changes only what differs, so focus, open tooltips, a slider being dragged and bar
+  // transitions survive a refresh.
+
+  function patchNode(from, to) {
+    if (from.nodeType === 3) {
+      if (from.data !== to.data) from.data = to.data;
+      return;
+    }
+    if (from.nodeType !== 1) return;
+    for (const { name } of [...from.attributes]) {
+      if (!to.hasAttribute(name) && name !== "aria-describedby") from.removeAttribute(name);
+    }
+    for (const { name, value } of [...to.attributes]) {
+      if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+    }
+    if (from.tagName === "INPUT" && from.value !== to.value) from.value = to.value;
+    patchChildren(from, to);
+  }
+
+  function patchChildren(from, to) {
+    const next = [...to.childNodes];
+    const cur = [...from.childNodes];
+    next.forEach((n, i) => {
+      const c = cur[i];
+      if (!c) from.appendChild(n);
+      else if (c.nodeType !== n.nodeType || c.nodeName !== n.nodeName || (c.dataset && c.dataset.key !== n.dataset.key)) c.replaceWith(n);
+      else patchNode(c, n);
+    });
+    for (const c of cur.slice(next.length)) c.remove();
+  }
+
+  function patchHTML(el, html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    patchChildren(el, t.content);
+  }
+
+  // ---------- Tooltips ----------
+  // data-tip: text to show. data-tip-clip: show the element's own text, but only if it is cut off.
+
+  const TIP_DELAY_MS = 400;
+
+  function setupTooltips() {
+    const tip = document.createElement("div");
+    tip.className = "tip";
+    tip.id = "tip";
+    tip.setAttribute("role", "tooltip");
+    document.body.appendChild(tip);
+    let anchor = null;
+    let timer = null;
+
+    const textFor = (el) => {
+      if (el.dataset.tip) return el.dataset.tip;
+      return el.scrollWidth > el.clientWidth + 1 ? el.textContent.trim() : "";
+    };
+
+    function hide() {
+      window.clearTimeout(timer);
+      if (anchor) anchor.removeAttribute("aria-describedby");
+      anchor = null;
+      tip.classList.remove("is-open");
+    }
+
+    function place(el) {
+      const a = el.getBoundingClientRect();
+      const t = tip.getBoundingClientRect();
+      const gap = 6;
+      const edge = 8;
+      const midX = a.left + a.width / 2 - t.width / 2;
+      const midY = a.top + a.height / 2 - t.height / 2;
+      const clampX = (x) => Math.max(edge, Math.min(window.innerWidth - t.width - edge, x));
+      const clampY = (y) => Math.max(edge, Math.min(window.innerHeight - t.height - edge, y));
+      const spots = [
+        [midX, a.top - t.height - gap],
+        [midX, a.bottom + gap],
+        [a.left - t.width - gap, midY],
+        [a.right + gap, midY],
+      ].map(([x, y]) => [clampX(x), clampY(y)]);
+      const others = [...document.querySelectorAll("button, input, [data-tip], .card-value, .big")]
+        .filter((n) => n !== el && !n.contains(el) && !el.contains(n))
+        .map((n) => n.getBoundingClientRect());
+      const overlap = (x, y, r) =>
+        Math.max(0, Math.min(x + t.width, r.right) - Math.max(x, r.left)) *
+        Math.max(0, Math.min(y + t.height, r.bottom) - Math.max(y, r.top));
+      let best = null;
+      for (const [x, y] of spots) {
+        const cost = overlap(x, y, a) * 10 + others.reduce((sum, r) => sum + overlap(x, y, r), 0);
+        if (!best || cost < best.cost - 1) best = { x, y, cost };
+      }
+      tip.style.left = `${Math.round(best.x)}px`;
+      tip.style.top = `${Math.round(best.y)}px`;
+    }
+
+    function queue(el) {
+      if (el === anchor) return;
+      hide();
+      if (!el) return;
+      anchor = el;
+      timer = window.setTimeout(() => {
+        const text = el.isConnected ? textFor(el) : "";
+        if (!text) return;
+        tip.textContent = text;
+        tip.style.left = tip.style.top = "0px";
+        place(el);
+        el.setAttribute("aria-describedby", "tip");
+        tip.classList.add("is-open");
+      }, TIP_DELAY_MS);
+    }
+
+    const target = (e) => (e.target.closest ? e.target.closest("[data-tip], [data-tip-clip]") : null);
+    document.addEventListener("mouseover", (e) => queue(target(e)));
+    document.documentElement.addEventListener("mouseleave", hide);
+    document.addEventListener("focusin", (e) => {
+      if (e.target.matches(":focus-visible")) queue(target(e));
+    });
+    document.addEventListener("focusout", hide);
+    document.addEventListener("mousedown", hide, true);
+    document.addEventListener("wheel", hide, { capture: true, passive: true });
+    document.addEventListener("scroll", hide, true);
+    document.addEventListener("keydown", (e) => e.key !== "Tab" && hide(), true);
+    window.addEventListener("resize", hide);
+    return hide;
+  }
+
   window.Perch = {
-    invoke, listen, icon, ICON_PATHS, escapeHtml,
+    invoke, listen, icon, ICON_PATHS, escapeHtml, DOCK_PRESETS, patchHTML, setupTooltips,
     PAGE_DEFS, DEFAULT_ORDER, PILL_METRICS, DEFAULT_PILL, MAX_PILL, DEFAULT_MONITOR_CONFIG,
     normalizeSettings, pageTitle, newCustomId,
   };

@@ -1,13 +1,19 @@
 (() => {
   "use strict";
 
-  const { invoke, listen, icon, ICON_PATHS, PILL_METRICS, normalizeSettings, pageTitle } = window.Perch;
+  const {
+    invoke, listen, icon, escapeHtml, ICON_PATHS, PILL_METRICS, DOCK_PRESETS,
+    normalizeSettings, pageTitle, patchHTML, setupTooltips,
+  } = window.Perch;
 
   // ---------- Constants & State ----------
 
   const GHOST_IDLE_MS = 12000; // 12 seconds of inactivity
-  const MIN_SIZE = { width: 344, height: 244 };
-  const MAX_WIDTH = 396;
+  const MIN_SIZE = { width: 304, height: 220 };
+  const DEFAULT_SIZE = { width: 344, height: 388 };
+  const WIDE_SIZE = { width: 640, height: 480 };
+  const MAX_WIDTH = 720;
+  const CPU_HISTORY = 30; // readings on the CPU chart, 2 s apart
   const DEFAULT_MAX_HEIGHT = 1200;
 
   function loadCachedSettings() {
@@ -17,17 +23,6 @@
       return normalizeSettings(null);
     }
   }
-
-  const DOCK_PRESETS = [
-    { label: "top-right", pos: { edge: "right", xRatio: 1, yRatio: 0 } },
-    { label: "right-edge", pos: { edge: "right", xRatio: 1, yRatio: 0.5 } },
-    { label: "bottom-right", pos: { edge: "right", xRatio: 1, yRatio: 1 } },
-    { label: "bottom-edge", pos: { edge: "bottom", xRatio: 0.5, yRatio: 1 } },
-    { label: "bottom-left", pos: { edge: "left", xRatio: 0, yRatio: 1 } },
-    { label: "left-edge", pos: { edge: "left", xRatio: 0, yRatio: 0.5 } },
-    { label: "top-left", pos: { edge: "left", xRatio: 0, yRatio: 0 } },
-    { label: "top-edge", pos: { edge: "top", xRatio: 0.5, yRatio: 0 } },
-  ];
 
   function loadSavedDock() {
     try {
@@ -67,7 +62,7 @@
     } catch {
       // ignore
     }
-    return { ...MIN_SIZE };
+    return { ...DEFAULT_SIZE };
   }
 
   const state = {
@@ -91,19 +86,20 @@
     gnomeBridgeActive: false,
     sys: null,
     toggles: null,
-    cpuHistory: Array(28).fill(0),
+    cpuHistory: [],
     runningApps: {},
     shortcuts: null, // { shortcuts: [{id,name,icon}], error } from Python
     appFeedback: null,
     claude: null,
     claudeProfile: localStorage.getItem("hud.claudeProfile"),
     mediaAudio: null,
+    volume: null, // { value } while the slider is being moved
     devStatus: null,
     dockerBusyId: null,
+    showInactive: false,
     notifications: [],
     unreadAlerts: false,
     activeBanner: null,
-    testToggleFlip: false,
   };
 
   const root = document.getElementById("app");
@@ -147,25 +143,6 @@
     return `${m}m`;
   }
 
-  function escapeHtml(s) {
-    return String(s)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function describeDock(d) {
-    if (d.edge === "left" || d.edge === "right") {
-      if (d.yRatio <= 0.05) return `top-${d.edge}`;
-      if (d.yRatio >= 0.95) return `bottom-${d.edge}`;
-      return `${d.edge} edge`;
-    }
-    if (d.xRatio <= 0.05) return `${d.edge}-left`;
-    if (d.xRatio >= 0.95) return `${d.edge}-right`;
-    return `${d.edge} edge`;
-  }
-
   // ---------- Ghost / Auto-Dim (12s Inactivity) ----------
 
   function syncShellClasses() {
@@ -204,8 +181,6 @@
     state.hoverOpens = true;
     state.isDimmed = true;
     syncShellClasses();
-    // Sample once the window has settled at its pill size.
-    window.setTimeout(sampleBackdrop, 400);
   }
 
   // Hovering a ghosted pill opens the panel, unless the cursor was only passing by. What happens
@@ -262,29 +237,6 @@
     peekCloseTimer = null;
   }
 
-  // ---------- Backdrop (what's behind the see-through HUD) ----------
-  // The GNOME bridge reports how light the desktop around the window is; the ghost colours follow
-  // it: the light theme turns to dark glass on a dark desktop (the dark theme always stays dark).
-  // Without the bridge they follow the theme.
-  let backdropBusy = false;
-  async function sampleBackdrop() {
-    if (!state.gnomeBridgeActive || !state.isDimmed || backdropBusy) return;
-    backdropBusy = true;
-    try {
-      const lum = await invoke("get_backdrop");
-      const root = document.documentElement;
-      if (typeof lum !== "number") delete root.dataset.backdrop;
-      // Hysteresis: in-between greys keep the last pick, so it doesn't flicker.
-      else if (lum >= 0.4) root.dataset.backdrop = "light";
-      else if (lum <= 0.25) root.dataset.backdrop = "dark";
-      else if (!root.dataset.backdrop) root.dataset.backdrop = lum >= 0.32 ? "light" : "dark";
-    } catch {
-      // keep the last answer
-    } finally {
-      backdropBusy = false;
-    }
-  }
-
   // mousemove fires constantly; only restart the idle timer a few times a second.
   let lastActivityMs = 0;
   function markActivity() {
@@ -311,11 +263,6 @@
 
   // ---------- Docking & Pill Mode ----------
 
-  function updateSnapTitle() {
-    const snapBtn = document.getElementById("btn-snap");
-    if (snapBtn) snapBtn.title = `Docked ${describeDock(state.dock)} · click to move`;
-  }
-
   async function dockWindow(dock) {
     state.dock = dock;
     localStorage.setItem("hud.dock", JSON.stringify(dock));
@@ -325,7 +272,6 @@
     } catch {
       // ignore
     }
-    updateSnapTitle();
   }
 
   async function cycleDockPreset() {
@@ -338,15 +284,12 @@
   function saveScroll() {
     const body = document.getElementById("hud-body");
     if (!body) return;
-    const list = body.querySelector(".alerts-scroll");
-    savedScroll = { pageId: state.pageId, body: body.scrollTop, list: list ? list.scrollTop : 0 };
+    savedScroll = { pageId: state.pageId, top: body.scrollTop };
   }
   function restoreScroll() {
     const body = document.getElementById("hud-body");
     if (!body || !savedScroll || savedScroll.pageId !== state.pageId) return;
-    body.scrollTop = savedScroll.body;
-    const list = body.querySelector(".alerts-scroll");
-    if (list) list.scrollTop = savedScroll.list;
+    body.scrollTop = savedScroll.top;
   }
 
   // auto: ghost mode collapsed it. Any other change is the user's, and ends a hover or a peek.
@@ -464,10 +407,9 @@
   // Each gesture locks to one axis from its first few pixels, so a slightly diagonal vertical
   // scroll never flips pages. A horizontal gesture moves the page under the finger and commits
   // once it travels COMMIT_PX, at most one page per gesture; short swipes spring back.
-  // Mouse-wheel notches over the footer step one page each, with a short cooldown, and so do
-  // notches over a page that has nothing to scroll. Elements that scroll on their own (the
-  // Alerts list, the filter row) keep their scroll. With a mouse, the page can also be dragged
-  // sideways like a swipe (see pageDrag below).
+  // Over the page, the wheel only ever scrolls it. Mouse-wheel notches over the footer step one
+  // page each, with a short cooldown. With a mouse, the page can also be dragged sideways like a
+  // swipe (see pageDrag below).
 
   const SWIPE = { axisPx: 8, commitPx: 90, idleMs: 200, notchCooldownMs: 260, maxDrag: 48 };
   let gesture = null;
@@ -487,26 +429,6 @@
     bodyEl.classList.remove("is-springing");
     bodyEl.style.transform = `translateX(${pull.toFixed(1)}px)`;
     bodyEl.style.opacity = String(1 - Math.min(0.35, Math.abs(pull) / 140));
-  }
-
-  function canScrollSideways(el, dir) {
-    for (let n = el; n && n !== root && n.nodeType === 1; n = n.parentElement) {
-      if (n.scrollWidth <= n.clientWidth + 1) continue;
-      const ox = getComputedStyle(n).overflowX;
-      if (ox !== "auto" && ox !== "scroll") continue;
-      const room = dir > 0 ? n.scrollWidth - n.clientWidth - n.scrollLeft : n.scrollLeft;
-      if (room > 1) return true;
-    }
-    return false;
-  }
-
-  function canScrollVertically(el) {
-    for (let n = el; n && n !== root && n.nodeType === 1; n = n.parentElement) {
-      if (n.scrollHeight <= n.clientHeight + 1) continue;
-      const oy = getComputedStyle(n).overflowY;
-      if (oy === "auto" || oy === "scroll") return true;
-    }
-    return false;
   }
 
   // Real wheel clicks: WebKit reports 120 per tick in wheelDelta, or line/page units; some mice
@@ -552,17 +474,9 @@
       const wheelish = looksLikeMouseWheel(e, Math.abs(dx) > Math.abs(dy) ? dx : dy);
       if (Math.hypot(g.dx, g.dy) < SWIPE.axisPx && !onFooter && !wheelish) return;
       g.axis = Math.abs(g.dx) > Math.abs(g.dy) * 1.3 ? "x" : "y";
-      if (g.axis === "x" && !onFooter && canScrollSideways(e.target, Math.sign(g.dx))) g.axis = "native";
-      // A mouse wheel over a page with nothing to scroll pages instead of doing nothing.
-      if (g.axis === "y" && wheelish && !canScrollVertically(e.target)) {
-        g.axis = "x";
-        g.wheelY = true;
-        g.kind = "wheel";
-      }
     }
-    if (g.axis !== "x") return; // vertical: scroll the page; "native": let that element scroll
+    if (g.axis !== "x") return;
     e.preventDefault();
-    if (g.wheelY) dx = dy;
 
     // A mouse wheel sends whole steps (WebKitGTK: about 40px, or line/page units); a touchpad
     // sends many small, often fractional ones. A spinning wheel steps once per cooldown; touchpad
@@ -712,98 +626,129 @@
   // ---------- Renderers (pure: state -> HTML string) ----------
 
   const levelClass = (pct, warnAt, highAt) => (pct >= highAt ? "high" : pct >= warnAt ? "warn" : "");
+  const has = (v) => v !== null && v !== undefined;
+  const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
+  const loading = (text) => `<div class="empty"><small>${text}</small></div>`;
 
-  function renderSparkline(values) {
+  // Only real jumps animate: easing every 1% drift would repaint for nothing, every 2 seconds.
+  const lastPct = new Map();
+  function progressBar(key, pct, level = "") {
+    const now = Math.round(clampPct(pct));
+    const still = Math.abs(now - (lastPct.get(key) ?? 0)) < 5;
+    lastPct.set(key, now);
+    return `<div class="bar"><i class="${level} ${still ? "still" : ""}" style="width:${now}%"></i></div>`;
+  }
+
+  // Smooth line through the points that never overshoots them (monotone cubic).
+  function smoothPath(pts) {
+    const n = pts.length;
+    const slope = pts.slice(1).map((p, i) => (p[1] - pts[i][1]) / (p[0] - pts[i][0]));
+    const tan = pts.map((_, i) => {
+      if (i === 0) return slope[0];
+      if (i === n - 1) return slope[n - 2];
+      const [a, b] = [slope[i - 1], slope[i]];
+      return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
+    });
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 1; i < n; i++) {
+      const [x0, y0] = pts[i - 1];
+      const [x1, y1] = pts[i];
+      const h = (x1 - x0) / 3;
+      d += `C${(x0 + h).toFixed(1)},${(y0 + tan[i - 1] * h).toFixed(1)} ${(x1 - h).toFixed(1)},${(y1 - tan[i] * h).toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function renderChart(values, slots = values.length) {
+    if (values.length < 2) return `<div class="chart"></div>`;
     const w = 200;
     const h = 48;
-    const maxIdx = Math.max(values.length - 1, 1);
-    const pts = values
-      .map((v, i) => {
-        const y = h - (Math.max(0, Math.min(100, v)) / 100) * (h - 4) - 2;
-        return `${((i / maxIdx) * w).toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
+    const first = slots - values.length;
+    const pts = values.map((v, i) => [((first + i) / (slots - 1)) * w, h - 3 - (clampPct(v) / 100) * (h - 6)]);
+    const line = smoothPath(pts);
     return `
-      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-        <polygon class="spark-area" points="0,${h} ${pts} ${w},${h}" />
-        <polyline class="spark-line" points="${pts}" vector-effect="non-scaling-stroke" />
-      </svg>`;
+      <div class="chart"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+        <path class="chart-area" d="${line}L${w},${h} ${pts[0][0].toFixed(1)},${h}Z" />
+        <path class="chart-line" d="${line}" vector-effect="non-scaling-stroke" />
+      </svg></div>`;
   }
 
   function renderSystemPage() {
     const s = state.sys;
-    if (!s) return `<div class="empty">Reading system stats…</div>`;
+    if (!s) return loading("Reading system stats…");
 
     const t = state.toggles;
     const profMap = { performance: "Performance", balanced: "Balanced", "power-saver": "Power saver" };
     const profName = t && t.powerProfile ? profMap[t.powerProfile] || t.powerProfile : "Power";
-    const battery =
-      t && t.batteryPercent !== null && t.batteryPercent !== undefined
-        ? ` · <span class="num">${t.batteryPercent}%</span>${t.batteryCharging ? "+" : ""}`
-        : "";
-    const ramLevel = levelClass(s.ramPercent, 70, 85);
-    const hasTemp = s.cpuTempC !== null && s.cpuTempC !== undefined;
+    const battery = t && has(t.batteryPercent) ? ` · ${t.batteryPercent}%${t.batteryCharging ? "+" : ""}` : "";
+    const hasTemp = has(s.cpuTempC);
     const tempLevel = hasTemp ? levelClass(s.cpuTempC, 80, 90) : "";
-    const cpuLevel = levelClass(s.cpuPercent, 70, 90);
-    const hasDisk = s.diskPercent !== null && s.diskPercent !== undefined;
-    const diskLevel = hasDisk ? levelClass(s.diskPercent, 80, 90) : "";
+    const hasDisk = has(s.diskPercent);
     const loadTip =
-      `Load average (1 min): ${s.load1m.toFixed(2)}. How many processes are running or waiting for the CPU. ` +
+      `Load average (1 min). How many processes are running or waiting for the CPU. ` +
       `Below ${s.cpuCores} (your core count) means the CPU is keeping up.`;
-    const diskTip = hasDisk
-      ? `Disk (/): ${s.diskPercent.toFixed(0)}% used · ${s.diskFreeGb.toFixed(0)} GB free of ${s.diskTotalGb.toFixed(0)} GB`
-      : "Disk usage unavailable";
+    const diskTip = hasDisk ? `${s.diskFreeGb.toFixed(0)} GB free of ${s.diskTotalGb.toFixed(0)} GB on /` : "Disk usage unavailable";
 
     const on = (item) => shows("system", item);
-    const feature = [
-      on("memory") &&
-        `<div class="readout" title="Memory: ${s.ramUsedGb.toFixed(1)} of ${s.ramTotalGb.toFixed(1)} GB in use">
-          <span class="label">Memory · <span class="num">${s.ramUsedGb.toFixed(1)} / ${s.ramTotalGb.toFixed(1)} GB</span></span>
-          <span class="big num ${ramLevel}">${s.ramPercent.toFixed(0)}%</span>
-        </div>`,
-      on("temp") &&
-        `<div class="readout" title="${hasTemp ? `CPU temperature: ${s.cpuTempC.toFixed(0)}°C` : "No CPU temperature sensor found"}">
-          <span class="label">CPU temp · ${hasTemp ? (tempLevel === "high" ? "hot" : tempLevel === "warn" ? "warm" : "normal") : "no sensor"}</span>
-          <span class="big num ${tempLevel}">${hasTemp ? `${Math.round(s.cpuTempC)}°C` : "—"}</span>
-        </div>`,
+    const meters = [
+      on("memory") && {
+        name: "Memory",
+        value: `${s.ramPercent.toFixed(0)}%`,
+        sub: `${s.ramUsedGb.toFixed(1)} of ${s.ramTotalGb.toFixed(1)} GB`,
+        pct: s.ramPercent,
+        level: levelClass(s.ramPercent, 70, 85),
+      },
+      on("temp") && {
+        name: "CPU temp",
+        value: hasTemp ? `${Math.round(s.cpuTempC)}°C` : "—",
+        sub: !hasTemp ? "No sensor found" : tempLevel === "high" ? "Hot" : tempLevel === "warn" ? "Warm" : "Normal",
+        pct: hasTemp ? s.cpuTempC : 0,
+        level: tempLevel,
+      },
     ].filter(Boolean);
+    const stat = (label, value, tip, level = "") =>
+      `<div class="stat" tabindex="0" data-tip="${escapeHtml(tip)}"><span class="label">${label}</span><b class="ellipsis ${level}">${value}</b></div>`;
     const stats = [
-      on("load") && `<div class="stat" title="${loadTip}"><span class="label">Load</span><b class="num">${s.load1m.toFixed(2)}</b></div>`,
-      on("disk") && `<div class="stat" title="${diskTip}"><span class="label">Disk</span><b class="num ${diskLevel}">${hasDisk ? `${s.diskPercent.toFixed(0)}%` : "—"}</b></div>`,
-      on("uptime") && `<div class="stat" title="Uptime: ${fmtUptime(s.uptimeSecs)}"><span class="label">Up</span><b class="num">${fmtUptime(s.uptimeSecs)}</b></div>`,
+      on("load") && stat("Load", s.load1m.toFixed(2), loadTip),
+      on("disk") && stat("Disk", hasDisk ? `${s.diskPercent.toFixed(0)}%` : "—", diskTip, hasDisk ? levelClass(s.diskPercent, 80, 90) : ""),
+      on("uptime") && stat("Uptime", fmtUptime(s.uptimeSecs), "Time since the last restart"),
     ].filter(Boolean);
     const buttons = [
-      on("power") &&
-        `<button class="ctl" data-action="power" title="Switch power profile">
-          <span class="ctl-label">${escapeHtml(profName)}${battery}</span>
-        </button>`,
-      on("focus") &&
-        `<button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">
-          <span class="ctl-label">${state.dnd ? "Silenced" : "Focus"}</span>
-        </button>`,
+      on("power") && `<button class="ctl" data-action="power" data-tip="Switch power profile">${escapeHtml(profName)}${battery}</button>`,
+      on("focus") && dndButton(),
     ].filter(Boolean);
-    if (!feature.length && !stats.length && !buttons.length && !on("cpu")) return nothingShown();
+    if (!meters.length && !stats.length && !buttons.length && !on("cpu")) return nothingShown();
 
-    const cols = (n) => `style="grid-template-columns: repeat(${n}, minmax(0, 1fr))"`;
     return `
-      ${feature.length ? `<div class="sys-feature" ${cols(feature.length)}>${feature.join("")}</div>` : ""}
+      <div class="sys ${on("cpu") ? "has-chart" : ""} ${meters.length ? "" : "no-meters"}">
+        ${meters
+          .map(
+            (m) => `<section class="card meter ${meters.length === 1 ? "span" : ""}">
+          <span class="label">${m.name}</span>
+          <span class="big ${m.level}">${m.value}</span>
+          <span class="label sub ellipsis">${m.sub}</span>
+          ${progressBar(m.name, m.pct, m.level)}
+        </section>`
+          )
+          .join("")}
+        ${
+          on("cpu")
+            ? `<section class="card cpu-card span">
+          <div class="card-head">
+            <span class="card-title">CPU <span class="label">${s.cpuCores} cores · last minute</span></span>
+            <b class="card-value ${levelClass(s.cpuPercent, 70, 90)}">${s.cpuPercent.toFixed(0)}%</b>
+          </div>
+          ${renderChart(state.cpuHistory, CPU_HISTORY)}
+        </section>`
+            : ""
+        }
+        ${stats.length ? `<section class="card stats span ${buttons.length ? "half" : ""}">${stats.join("")}</section>` : ""}
+        ${buttons.length ? `<div class="toggles span ${stats.length ? "half" : ""}">${buttons.join("")}</div>` : ""}
+      </div>`;
+  }
 
-      ${
-        on("cpu")
-          ? `<div class="cpu-row fill" title="CPU: ${s.cpuPercent.toFixed(0)}% busy across ${s.cpuCores} cores (last minute shown)">
-        <div class="cpu-row-text">
-          <span class="label">CPU</span>
-          <b class="num ${cpuLevel}">${s.cpuPercent.toFixed(0)}%</b>
-          <span class="label num">${s.cpuCores} cores</span>
-        </div>
-        <div class="spark">${renderSparkline(state.cpuHistory)}</div>
-      </div>`
-          : ""
-      }
-
-      ${stats.length ? `<div class="stats" ${cols(stats.length)}>${stats.join("")}</div>` : ""}
-
-      ${buttons.length ? `<div class="toggles" ${cols(buttons.length)}>${buttons.join("")}</div>` : ""}`;
+  function dndButton() {
+    return `<button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" data-tip="${state.dnd ? "Show notification flashes again" : "Silence notification flashes"}" aria-pressed="${state.dnd}">${state.dnd ? "Silenced" : "Focus"}</button>`;
   }
 
   // Shown when every item on a page is switched off in settings.
@@ -813,425 +758,349 @@
 
   function renderShortcutsPage() {
     const list = (state.shortcuts && state.shortcuts.shortcuts) || DEFAULT_SHORTCUTS;
-    const tiles = list.map((app) => {
-      const running = Boolean(state.runningApps[app.id]);
-      return `
-        <button class="app-tile ${running ? "running" : ""}" data-action="launch" data-app-id="${escapeHtml(app.id)}" data-app-name="${escapeHtml(app.name)}"
-          title="${running ? "Bring" : "Open"} ${escapeHtml(app.name)}${running ? " to front" : ""}">
-          <span class="app-icon">${icon(ICON_PATHS[app.icon] ? app.icon : "app")}</span>
-          <span class="app-tile-name">${escapeHtml(app.name)}</span>
+    const cfgError = state.shortcuts && state.shortcuts.error;
+    if (list.length === 0) {
+      return `<div class="empty">No shortcuts configured<small>Run <code>perch --init-shortcuts</code> to create shortcuts.json</small></div>`;
+    }
+    const tiles = list
+      .map((app) => {
+        const running = Boolean(state.runningApps[app.id]);
+        const name = escapeHtml(app.name);
+        return `
+        <button class="app-tile" data-key="${escapeHtml(app.id)}" data-action="launch" data-app-id="${escapeHtml(app.id)}" data-app-name="${name}"
+          data-tip="${running ? `Bring ${name} to front` : `Open ${name}`}">
+          ${icon(ICON_PATHS[app.icon] ? app.icon : "app")}
+          <span class="app-tile-name">${name}</span>
+          ${running ? `<span class="dot up"></span>` : ""}
         </button>`;
-    }).join("");
+      })
+      .join("");
 
     let status = "";
-    const cfgError = state.shortcuts && state.shortcuts.error;
-    if (!shows("shortcuts", "status") && !cfgError) {
-      status = "";
-    } else if (state.appFeedback) {
-      status = `<div class="app-status"><b>${escapeHtml(state.appFeedback.app)}</b><span>${escapeHtml(state.appFeedback.status)}</span></div>`;
+    if (state.appFeedback) {
+      status = `<div class="status-row" role="status"><b class="ellipsis">${escapeHtml(state.appFeedback.app)}</b><span>${escapeHtml(state.appFeedback.status)}</span></div>`;
     } else if (cfgError) {
-      status = `<div class="app-status is-warn" title="${escapeHtml(cfgError)}"><b>Check shortcuts.json</b><span class="ellipsis">${escapeHtml(cfgError)}</span></div>`;
+      status = `<div class="status-row warn" data-tip="${escapeHtml(cfgError)}"><b>Check shortcuts.json</b><span class="ellipsis">${escapeHtml(cfgError)}</span></div>`;
+    } else if (!shows("shortcuts", "status")) {
+      status = "";
     } else if (state.gnomeBridgeActive) {
-      status = `<div class="app-status" title="GNOME bridge active: focuses Wayland and XWayland windows"><span><i class="legend-dot"></i>Running</span></div>`;
+      status = `<div class="status-row" data-tip="The GNOME bridge is on, so Perch can bring any window to the front"><span class="dot up"></span><span>Running</span></div>`;
     } else {
-      status = `<button class="app-status" data-action="install-bridge" title="Install the GNOME bridge so Wayland windows can be focused"><b>Enable focus</b><span>Install bridge</span></button>`;
+      status = `<button class="ctl" data-action="install-bridge" data-tip="Install the GNOME bridge so Perch can bring Wayland windows to the front">Enable window focus</button>`;
     }
-
-    if (list.length === 0) {
-      return `<div class="empty">No shortcuts configured<small>Run <b>perch --init-shortcuts</b> to create shortcuts.json</small></div>`;
-    }
-    return `<div class="apps-grid">${tiles}${status}</div>`;
+    return `<div class="apps-grid">${tiles}</div>${status}`;
   }
 
-  function renderQuotaRow(label, win, extraClass = "") {
-    if (!win) return "";
-    const pct = Math.max(0, Math.min(100, Number(win.utilization) || 0));
-    const lvl = levelClass(pct, 60, 85);
-    const resetWhen = win.resetLabel ? `Resets ${escapeHtml(win.resetLabel)}` : "";
-    const resetIn =
-      win.resetInMins !== null && win.resetInMins !== undefined ? `resets in ${fmtResetMins(win.resetInMins)}` : "";
+  // ---------- Usage pages (Claude, Codex, Antigravity) share these parts ----------
+
+  function usageHead({ title, sub, dot = "", actions = "" }) {
     return `
-      <div class="${extraClass}" title="${resetWhen}">
-        <div class="quota-top">
-          <span class="ellipsis">${escapeHtml(label)}${resetIn ? `<span class="quota-reset num"> · ${resetIn}</span>` : ""}</span>
-          <span class="quota-pct num ${lvl}">${Math.round(pct)}%</span>
-        </div>
-        <div class="bar"><i class="${lvl}" style="width:${pct.toFixed(1)}%"></i></div>
-        ${resetWhen ? `<div class="quota-when num tall">${resetWhen}</div>` : ""}
-      </div>`;
+      <section class="card usage-head">
+        ${dot}
+        <div class="row-text"><b class="ellipsis" data-tip-clip>${escapeHtml(title)}</b>${sub ? `<small class="ellipsis" data-tip-clip>${escapeHtml(sub)}</small>` : ""}</div>
+        <div class="actions">${actions}</div>
+      </section>`;
+  }
+
+  const refreshBtn = (action, updatedMs, what) =>
+    `<button class="icon-btn" data-action="${action}" aria-label="Refresh ${what}" data-tip="${updatedMs ? `Updated ${fmtAgo(updatedMs)}. Refresh` : "Refresh"}">${icon("refresh")}</button>`;
+
+  const usageEmpty = (title, detail) => `<section class="card empty">${title}<small>${detail}</small></section>`;
+
+  function usageCard(label, win) {
+    if (!win) return "";
+    const pct = clampPct(win.utilization);
+    const level = levelClass(pct, 60, 85);
+    const resets = [
+      has(win.resetInMins) ? `Resets in ${fmtResetMins(win.resetInMins)}` : "",
+      win.resetLabel ? escapeHtml(win.resetLabel) : "",
+    ].filter(Boolean);
+    return `
+      <section class="card">
+        <div class="card-head"><span class="card-title ellipsis">${escapeHtml(label)}</span><b class="card-value ${level}">${Math.round(pct)}%</b></div>
+        ${progressBar(label, pct, level)}
+        ${resets.length ? `<span class="label ellipsis" data-tip-clip>${resets.join(" · ")}</span>` : ""}
+      </section>`;
   }
 
   function renderClaudePage() {
     const c = state.claude;
-    if (!c) return `<div class="empty">Fetching Claude usage…</div>`;
+    if (!c) return loading("Fetching Claude usage…");
 
+    const profile = c.activeProfile || "default";
     const multi = c.availableProfiles && c.availableProfiles.length > 1;
-    const right = `
-      <div class="claude-head-right">
-        <button class="ctl sm" data-action="claude-profile" title="${escapeHtml(c.activeProfile || "default")}${multi ? " · switch profile" : ""}" ${multi ? "" : "disabled"}><span class="ctl-label">${escapeHtml(c.activeProfile || "default")}</span></button>
-        <button class="icon-btn" data-action="claude-refresh" aria-label="Refresh usage" title="${c.updatedAtMs ? `Updated ${fmtTimeShort(c.updatedAtMs)} · refresh` : "Refresh"}">${icon("refresh")}</button>
-      </div>`;
-    const left = `
-      <div class="claude-head-left">
-        ${c.subscription ? `<b title="${escapeHtml(c.subscription)}">${escapeHtml(c.subscription)}</b>` : ""}
-        <span class="label ellipsis" title="${escapeHtml(c.activeModel || "Claude Code")}">${escapeHtml(c.activeModel || "Claude Code")}</span>
-      </div>`;
-
+    const model = c.activeModel || "Claude Code";
+    const head = usageHead({
+      title: c.subscription || "Claude",
+      sub: multi ? model : `${model} · ${profile} profile`,
+      actions: `${multi ? `<button class="ctl sm" data-action="claude-profile" data-tip="${escapeHtml(`Profile: ${profile}. Switch to the next one`)}"><span class="ellipsis">${escapeHtml(profile)}</span></button>` : ""}
+        ${refreshBtn("claude-refresh", c.updatedAtMs, "Claude usage")}`,
+    });
     if (!c.session && !c.week) {
-      return `
-        <div class="claude-head">${left}${right}</div>
-        <div class="empty">
-          ${escapeHtml(c.error || "Usage unavailable")}
-          <small>Run <b>claude</b> once to refresh sign-in</small>
-        </div>`;
+      return `${head}${usageEmpty(escapeHtml(c.error || "Usage unavailable"), "Run <code>claude</code> once to refresh sign-in")}`;
     }
-
-    if (!shows("claude", "session") && !shows("claude", "week") && !shows("claude", "models")) {
-      return `<div class="claude-head">${left}${right}</div>${nothingShown()}`;
-    }
-
-    // Default size: session, week and one per-model limit. Tall: every limit the API reports.
-    const modelRows = shows("claude", "models")
-      ? [
-          ["This week · Sonnet", c.weekSonnet],
-          ["This week · Opus", c.weekOpus],
-        ].filter(([, w]) => w)
-      : [];
-    const extra = modelRows
-      .map(([label, w], i) => renderQuotaRow(label, w, i === 0 ? "" : "tall"))
-      .join("");
-    const foot = c.error
-      ? `<div class="foot-note warn">${escapeHtml(c.error)}</div>`
-      : c.updatedAtMs
-      ? `<div class="foot-note num tall">Updated ${fmtTimeShort(c.updatedAtMs)}</div>`
-      : "";
-
+    const cards = [
+      shows("claude", "session") && usageCard("Session", c.session),
+      shows("claude", "week") && usageCard("This week", c.week),
+      shows("claude", "models") && usageCard("This week · Sonnet", c.weekSonnet),
+      shows("claude", "models") && usageCard("This week · Opus", c.weekOpus),
+    ].filter(Boolean);
+    if (!["session", "week", "models"].some((k) => shows("claude", k))) return `${head}${nothingShown()}`;
     return `
-      <div class="claude-head">${left}${right}</div>
-      <div class="quota-list">
-        ${shows("claude", "session") ? renderQuotaRow("Session", c.session) : ""}
-        ${shows("claude", "week") ? renderQuotaRow("This week", c.week) : ""}
-        ${extra}
-      </div>
-      ${foot}`;
+      ${head}
+      <div class="cards wide">${cards.join("")}</div>
+      ${c.error ? `<div class="foot-note warn">${escapeHtml(c.error)}</div>` : ""}`;
   }
-
-  const refreshBtn = (action, updatedMs, what) =>
-    `<button class="icon-btn" data-action="${action}" aria-label="Refresh ${what}" title="${updatedMs ? `Updated ${fmtAgo(updatedMs)} · refresh` : "Refresh"}">${icon("refresh")}</button>`;
 
   function renderCodexPage() {
     const c = state.codex;
-    if (!c) return `<div class="empty">Reading Codex usage…</div>`;
-    if (!c.installed) {
-      return `<div class="empty">Codex CLI not found<small>Install Codex and run it once; its limits show here</small></div>`;
-    }
-    const plan = c.plan ? c.plan.charAt(0).toUpperCase() + c.plan.slice(1) : "";
-    const head = `
-      <div class="claude-head">
-        <div class="claude-head-left">
-          ${plan ? `<b title="${escapeHtml(plan)}">${escapeHtml(plan)}</b>` : ""}
-          <span class="label ellipsis" title="${escapeHtml(c.model || "Codex")}">${escapeHtml(c.model || "Codex")}</span>
-        </div>
-        <div class="claude-head-right">${refreshBtn("codex-refresh", c.asOfMs, "Codex usage")}</div>
-      </div>`;
+    if (!c) return loading("Reading Codex usage…");
+    if (!c.installed) return usageEmpty("Codex CLI not found", "Install Codex and run it once; its limits show here");
+    const head = usageHead({
+      title: c.plan ? c.plan.charAt(0).toUpperCase() + c.plan.slice(1) : "Codex",
+      sub: c.model || "",
+      actions: refreshBtn("codex-refresh", c.asOfMs, "Codex usage"),
+    });
     if (c.status !== "ok") {
-      return `${head}<div class="empty">${escapeHtml(c.error || "No usage yet")}<small>Limits are read from Codex's session logs after each run</small></div>`;
+      return `${head}${usageEmpty(escapeHtml(c.error || "No usage yet"), "Limits are read from Codex's session logs after each run")}`;
     }
-    const row = (w) => (w ? renderQuotaRow(`${w.label}${w.hasReset ? " · since reset" : ""}`, w) : "");
-    const rows = [shows("codex", "primary") && row(c.primary), shows("codex", "secondary") && row(c.secondary)].filter(Boolean);
     if (!shows("codex", "primary") && !shows("codex", "secondary")) return `${head}${nothingShown()}`;
+    const card = (w) => (w ? usageCard(`${w.label}${w.hasReset ? " · since reset" : ""}`, w) : "");
+    const cards = [shows("codex", "primary") && card(c.primary), shows("codex", "secondary") && card(c.secondary)].filter(Boolean);
     return `
       ${head}
-      <div class="quota-list">${rows.join("") || `<div class="label">Codex didn't report these limits</div>`}</div>
-      <div class="foot-note num" title="Codex only reports limits while you use it">As of ${fmtAgo(c.asOfMs)} · from your last Codex run</div>`;
+      ${cards.length ? `<div class="cards wide">${cards.join("")}</div>` : usageEmpty("No limits reported", "Codex didn't include them in its last run")}
+      <div class="foot-note">As of ${fmtAgo(c.asOfMs)}, from your last Codex run</div>`;
   }
 
   function renderAntigravityPage() {
     const a = state.antigravity;
-    if (!a) return `<div class="empty">Reading Antigravity activity…</div>`;
-    if (!a.installed) {
-      return `<div class="empty">Antigravity not found<small>Install the Antigravity CLI (agy) to track it here</small></div>`;
-    }
-    const head = `
-      <div class="claude-head">
-        <div class="claude-head-left">
-          <span class="dot ${a.running ? "up" : "down"}" aria-hidden="true"></span>
-          <b>${a.running ? "Running" : "Not running"}</b>
-          <span class="label ellipsis num">${a.conversations} conversation${a.conversations === 1 ? "" : "s"}</span>
-        </div>
-        <div class="claude-head-right">${refreshBtn("antigravity-refresh", null, "Antigravity activity")}</div>
-      </div>`;
+    if (!a) return loading("Reading Antigravity activity…");
+    if (!a.installed) return usageEmpty("Antigravity not found", "Install the Antigravity CLI (agy) to track it here");
+    const head = usageHead({
+      title: a.running ? "Running" : "Not running",
+      sub: `${a.conversations} conversation${a.conversations === 1 ? "" : "s"}`,
+      dot: `<span class="dot ${a.running ? "up" : ""}"></span>`,
+      actions: refreshBtn("antigravity-refresh", null, "Antigravity activity"),
+    });
     const on = (item) => shows("antigravity", item);
     if (!on("counts") && !on("chart") && !on("last")) return `${head}${nothingShown()}`;
+    const quota = `For your quota, run <code>/usage</code> in agy`;
+    if (!a.promptsToday && !a.promptsWeek) {
+      return `${head}${usageEmpty("No prompts in the last 7 days", `Last used ${fmtAgo(a.lastUsedMs)}. ${quota}`)}`;
+    }
 
     const daily = a.daily || [];
     const peak = Math.max(1, ...daily);
     const summary = daily.map((n, i) => `${a.dayLabels[i]} ${n}`).join(", ");
-    const parts = [];
-    if (on("counts")) {
-      parts.push(`
-        <div class="sys-feature">
-          <div class="readout"><span class="label">Prompts today</span><span class="big num">${a.promptsToday}</span></div>
-          <div class="readout"><span class="label">Last 7 days</span><span class="big num">${a.promptsWeek}</span></div>
-        </div>`);
-    }
-    if (on("chart")) {
-      parts.push(`
-        <div class="week-bars" role="img" aria-label="Prompts per day, last 7 days: ${escapeHtml(summary)}">
+    return `
+      ${head}
+      ${
+        on("counts")
+          ? `<div class="cards two">
+        <section class="card meter"><span class="label">Today</span><span class="big">${a.promptsToday}</span><span class="label sub">prompts</span></section>
+        <section class="card meter"><span class="label">Last 7 days</span><span class="big">${a.promptsWeek}</span><span class="label sub">prompts</span></section>
+      </div>`
+          : ""
+      }
+      ${
+        on("chart")
+          ? `<section class="card"><div class="week-bars" role="img" aria-label="Prompts per day, last 7 days: ${escapeHtml(summary)}">
           ${daily
             .map(
               (n, i) => `
-            <div class="wb ${i === daily.length - 1 ? "today" : ""}" title="${escapeHtml(a.dayLabels[i])}: ${n} prompt${n === 1 ? "" : "s"}">
+            <div class="wb ${i === daily.length - 1 ? "today" : ""}" data-tip="${escapeHtml(a.dayLabels[i])}: ${n} prompt${n === 1 ? "" : "s"}">
               <div class="wb-track"><i style="height:${n ? Math.max(6, (n / peak) * 100).toFixed(0) : 0}%"></i></div>
               <span>${escapeHtml(a.dayLabels[i])}</span>
             </div>`
             )
             .join("")}
-        </div>`);
-    }
-    if (on("last")) {
-      parts.push(`
-        <div class="output-row">
-          <span class="label">Last used <span class="num">${fmtAgo(a.lastUsedMs)}</span></span>
-          ${a.lastProject ? `<span class="ellipsis" title="${escapeHtml(a.lastProject)}">${escapeHtml(a.lastProject)}</span>` : ""}
-        </div>`);
-    }
-    return `
-      ${head}
-      ${parts.join("")}
-      <div class="foot-note">Quota isn't stored on this computer: run <b>&nbsp;/usage&nbsp;</b> in agy</div>`;
+        </div></section>`
+          : ""
+      }
+      <div class="foot-note">${on("last") ? `Last used ${fmtAgo(a.lastUsedMs)}${a.lastProject ? ` in ${escapeHtml(a.lastProject)}` : ""}. ` : ""}${quota}</div>`;
   }
 
   function renderMediaPage() {
     const ma = state.mediaAudio;
-    if (!ma) return `<div class="empty">Checking audio…</div>`;
+    if (!ma) return loading("Checking audio…");
 
     const m = ma.media || {};
     const mic = ma.mic || {};
     const out = ma.output || {};
     const isPlaying = m.status === "Playing";
     const title = m.title || (m.hasPlayer ? m.status || "Ready" : "Nothing playing");
-    const sub = m.artist || (m.hasPlayer ? m.player || "" : "Start something in Spotify or a browser");
-    const vol = out.muted ? "Muted" : out.volume !== null && out.volume !== undefined ? `${out.volume}%` : "—";
-    const volPct = out.muted ? 0 : Math.max(0, Math.min(100, Number(out.volume) || 0));
-    const outLabel = out.label || "Default output";
-    const sinks = out.sinks || [];
+    const sub = [m.artist, m.album].filter(Boolean).join(" · ") || (m.hasPlayer ? "" : "Start something in Spotify or a browser");
+    const vol = state.volume ? state.volume.value : out.volume;
+    const muted = out.muted && !state.volume;
+    const volMax = Math.max(100, Number(out.volume) || 0);
+    const sinks = out.sinks && out.sinks.length ? out.sinks : [{ name: "", label: out.label || "Default output", active: true }];
 
     const on = (item) => shows("media", item);
     if (!on("player") && !on("audio") && !on("outputs")) return nothingShown();
+    const skip = m.hasPlayer ? "" : "disabled";
     return `
-      ${on("player") ? `<div class="now-playing">
+      ${
+        on("player")
+          ? `<section class="card">
         <div class="track">
-          <span class="label" title="${escapeHtml(m.player || "Media")}">${escapeHtml(m.player || "Media")}</span>
-          <span class="track-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-          <span class="track-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>
-          ${m.album ? `<span class="track-album tall" title="${escapeHtml(m.album)}">${escapeHtml(m.album)}</span>` : ""}
+          <span class="label ellipsis" data-tip-clip>${escapeHtml(m.player || "Media")}</span>
+          <span class="track-title ellipsis" data-tip-clip>${escapeHtml(title)}</span>
+          ${sub ? `<span class="track-sub ellipsis" data-tip-clip>${escapeHtml(sub)}</span>` : ""}
         </div>
         <div class="transport">
-          <button class="icon-btn" data-action="media" data-media-act="prev" title="Previous" aria-label="Previous">${icon("prev")}</button>
-          <button class="icon-btn play" data-action="media" data-media-act="play-pause" aria-label="${isPlaying ? "Pause" : "Play"}" title="${isPlaying ? "Pause" : "Play"}">${icon(isPlaying ? "pause" : "play")}</button>
-          <button class="icon-btn" data-action="media" data-media-act="next" title="Next" aria-label="Next">${icon("next")}</button>
+          <button class="icon-btn" data-action="media" data-media-act="prev" data-tip="Previous" aria-label="Previous" ${skip}>${icon("prev")}</button>
+          <button class="icon-btn play" data-action="media" data-media-act="play-pause" aria-label="${isPlaying ? "Pause" : "Play"}" data-tip="${isPlaying ? "Pause" : "Play"}" ${skip}>${icon(isPlaying ? "pause" : "play")}</button>
+          <button class="icon-btn" data-action="media" data-media-act="next" data-tip="Next" aria-label="Next" ${skip}>${icon("next")}</button>
         </div>
-      </div>` : ""}
-
-      ${on("audio") ? `<div class="audio-row">
-        <button class="ctl ${mic.muted ? "danger" : ""}" data-action="mic" title="Mute or unmute your microphone">
-          ${icon(mic.muted ? "micOff" : "mic")}<span class="ctl-label">${mic.muted ? "Mic muted" : "Mic on"}</span>
-        </button>
-        <div class="stepper">
-          <button class="icon-btn" data-action="vol-mute" aria-label="${out.muted ? "Unmute" : "Mute"} output" title="${out.muted ? "Unmute" : "Mute"} output">${icon(out.muted ? "volumeOff" : "volume")}</button>
-          <button class="icon-btn" data-action="vol" data-delta="-5" title="Volume down" aria-label="Volume down">${icon("minus")}</button>
-          <span class="vol num">${vol}</span>
-          <button class="icon-btn" data-action="vol" data-delta="5" title="Volume up" aria-label="Volume up">${icon("plus")}</button>
-        </div>
-      </div>
-
-      <div class="bar vol-bar tall"><i style="width:${volPct}%"></i></div>` : ""}
-
-      ${
-        on("outputs") && sinks.length > 1
-          ? `<div class="tall">
-              <div class="section-head">Output</div>
-              <div class="list">${sinks
-                .map(
-                  (k) => `
-                <button class="list-row sink-row ${k.active ? "is-active" : ""}" data-action="set-sink" data-sink="${escapeHtml(k.name)}" title="${escapeHtml(k.label)}" ${k.active ? "disabled" : ""}>
-                  <span class="list-row-left">${icon("headphones")}<span class="ellipsis">${escapeHtml(k.label)}</span></span>
-                  ${k.active ? `<span class="label">In use</span>` : ""}
-                </button>`
-                )
-                .join("")}</div>
-            </div>`
+      </section>`
           : ""
       }
+      ${
+        on("audio")
+          ? `<button class="ctl mic ${mic.muted ? "danger" : ""}" data-action="mic" aria-pressed="${Boolean(mic.muted)}">
+        ${icon(mic.muted ? "micOff" : "mic")}<span>${mic.muted ? "Mic muted" : "Mic on"}</span><span class="state">${mic.muted ? "Click to unmute" : "Click to mute"}</span>
+      </button>
+      <section class="card volume">
+        <button class="icon-btn" data-action="vol-mute" aria-label="${out.muted ? "Unmute" : "Mute"} output" data-tip="${out.muted ? "Unmute" : "Mute"} output">${icon(muted ? "volumeOff" : "volume")}</button>
+        <input type="range" id="volume" min="0" max="${volMax}" step="1" value="${Number(vol) || 0}" aria-label="Volume" ${has(vol) ? "" : "disabled"}
+          style="--v:${muted ? 0 : clampPct(((Number(vol) || 0) / volMax) * 100).toFixed(1)}%" />
+        <span class="value ${muted ? "is-text" : ""}">${muted ? "Muted" : has(vol) ? `${vol}%` : "—"}</span>
+      </section>`
+          : ""
+      }
+      ${
+        on("outputs")
+          ? `<div class="section-head">Output device</div>
+      <section class="card devices">${sinks
+        .map(
+          (k) => `
+        <button class="list-row ${k.active ? "is-active" : ""}" data-action="set-sink" data-sink="${escapeHtml(k.name)}" ${k.active ? "disabled" : ""}>
+          ${icon("headphones")}<span class="ellipsis" data-tip-clip>${escapeHtml(k.label)}</span>${k.active ? icon("check") : ""}
+        </button>`
+        )
+        .join("")}</section>`
+          : ""
+      }`;
+  }
 
-      ${on("outputs") ? `<div class="output-row ${sinks.length > 1 ? "short-only" : ""}">
-        <span class="output-name" title="${escapeHtml(outLabel)}">${icon("headphones")}<span class="ellipsis">${escapeHtml(outLabel)}</span></span>
-        <button class="ctl sm" data-action="sink" title="Next output device"${out.sinkCount < 2 ? " disabled" : ""}>
-          <span class="ctl-label">Switch${out.sinkCount > 1 ? ` <span class="num">(${out.sinkCount})</span>` : ""}</span>
-        </button>
-      </div>` : ""}`;
+  function renderPort(p) {
+    const inner = `<span class="dot ${p.up ? "up" : ""}"></span><span class="row-text"><b>${p.port}</b><small class="ellipsis" data-tip-clip>${escapeHtml(p.label || "Unknown")}</small></span>`;
+    return p.up && p.http
+      ? `<button class="port is-up" data-key="${p.port}" data-action="open-port" data-port="${p.port}" data-tip="Open localhost:${p.port}">${inner}${icon("external")}</button>`
+      : `<div class="port ${p.up ? "is-up" : ""}" data-key="${p.port}">${inner}</div>`;
+  }
+
+  function renderContainer(c) {
+    const busy = state.dockerBusyId === c.id;
+    return `
+      <div class="list-row" data-key="${escapeHtml(c.id)}">
+        <span class="dot ${c.running ? "up" : ""}"></span>
+        <span class="row-text"><span class="ellipsis" data-tip-clip>${escapeHtml(c.name)}</span><small class="ellipsis" data-tip-clip>${escapeHtml(c.status)}</small></span>
+        ${c.running && c.hostPort ? `<button class="link-btn" data-action="open-port" data-port="${c.hostPort}" data-tip="Open localhost:${c.hostPort}">:${c.hostPort}</button>` : ""}
+        <button class="ctl sm" data-action="docker" data-docker-id="${escapeHtml(c.id)}" data-docker-act="${c.running ? "restart" : "start"}" ${busy ? "disabled" : ""}>${busy ? "…" : c.running ? "Restart" : "Start"}</button>
+      </div>`;
   }
 
   function renderDevStatusPage() {
     const dev = state.devStatus;
-    if (!dev) return `<div class="empty">Scanning ports and containers…</div>`;
-
-    const ports = dev.ports || [];
-    let extrasSeen = 0;
-    const portsHtml = ports
-      .map((p) => {
-        const tallOnly = p.extra && ++extrasSeen > 4;
-        const openable = p.up && p.http;
-        const what = p.label ? ` (${p.label})` : "";
-        const title = openable ? `Open localhost:${p.port}${what}` : p.up ? `Listening on ${p.port}${what}` : `${p.port}${what} closed`;
-        return `
-          <button class="port ${p.up ? "is-up" : ""} ${openable ? "is-openable" : ""} ${tallOnly ? "tall" : ""}" ${openable ? `data-action="open-port" data-port="${p.port}"` : ""} title="${escapeHtml(title)}">
-            <span class="dot ${p.up ? "up" : "down"}"></span><span class="num">${p.port}</span><small>${escapeHtml(p.label)}</small>
-          </button>`;
-      })
-      .join("");
-
-    const docker = dev.docker || { available: false, containers: [] };
-    const containers = docker.containers || [];
-    let dockerHtml;
-    if (!docker.available) {
-      dockerHtml = `<div class="empty">${escapeHtml(docker.error || "Docker unavailable")}</div>`;
-    } else if (containers.length === 0) {
-      dockerHtml = `<div class="empty">No containers</div>`;
-    } else {
-      dockerHtml = `<div class="list">${containers
-        .map((c) => {
-          const busy = state.dockerBusyId === c.id;
-          const act = c.running ? "restart" : "start";
-          return `
-            <div class="list-row" title="${escapeHtml(c.status)}">
-              <div class="list-row-left">
-                <span class="dot ${c.running ? "up" : "down"}"></span>
-                <span class="row-text"><span class="ellipsis" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span><small class="ellipsis tall">${escapeHtml(c.status)}</small></span>
-              </div>
-              <div class="row-actions">
-                ${c.running && c.hostPort ? `<button class="link-btn num" data-action="open-port" data-port="${c.hostPort}" title="Open localhost:${c.hostPort}">:${c.hostPort}</button>` : ""}
-                <button class="ctl sm" data-action="docker" data-docker-id="${escapeHtml(c.id)}" data-docker-act="${act}" ${busy ? "disabled" : ""}>
-                  ${busy ? "…" : c.running ? "Restart" : "Start"}
-                </button>
-              </div>
-            </div>`;
-        })
-        .join("")}</div>`;
-    }
-
-    const upPorts = ports.filter((p) => p.up).length;
-    const upContainers = containers.filter((c) => c.running).length;
+    if (!dev) return loading("Scanning ports and containers…");
     const showPorts = shows("dev", "ports");
     const showContainers = shows("dev", "containers");
     if (!showPorts && !showContainers) return nothingShown();
-    const refresh = `<button class="icon-btn" data-action="dev-refresh" title="Refresh" aria-label="Refresh">${icon("refresh")}</button>`;
-    return `
+
+    const ports = dev.ports || [];
+    const active = ports.filter((p) => p.up);
+    const inactive = ports.filter((p) => !p.up);
+    const docker = dev.docker || { available: false, containers: [] };
+    const containers = docker.containers || [];
+    const running = containers.filter((c) => c.running);
+    const refresh = `<button class="icon-btn" data-action="dev-refresh" data-tip="Refresh" aria-label="Refresh">${icon("refresh")}</button>`;
+    const portsHtml = `
+      <div class="section-head"><span>Ports · ${active.length} active</span>${refresh}</div>
+      ${active.length ? `<div class="ports">${active.map(renderPort).join("")}</div>` : `<div class="foot-note">Nothing is listening right now</div>`}
       ${
-        showPorts
-          ? `<div class="section-head">
-        <span>Ports · <span class="num">${upPorts} listening</span></span>
-        ${refresh}
-      </div>
-      ${ports.length ? `<div class="ports">${portsHtml}</div>` : `<div class="label">No ports to watch</div>`}`
+        inactive.length
+          ? `<button class="ctl sm disclose" data-action="toggle-inactive" aria-expanded="${state.showInactive}">${icon(state.showInactive ? "chevUp" : "chevDown")}${state.showInactive ? "Hide" : "Show"} inactive (${inactive.length})</button>`
           : ""
       }
+      ${inactive.length && state.showInactive ? `<div class="ports">${inactive.map(renderPort).join("")}</div>` : ""}`;
+    const containersHtml = `
+      <div class="section-head"><span>Containers${docker.available ? ` · ${running.length} of ${containers.length} running` : ""}</span>${showPorts ? "" : refresh}</div>
       ${
-        showContainers
-          ? `<div class="section-head"><span>Containers · <span class="num">${upContainers} of ${containers.length} running</span></span>${showPorts ? "" : refresh}</div>
-      ${dockerHtml}`
-          : ""
+        !docker.available
+          ? usageEmpty("Docker isn't available", escapeHtml(docker.error || "Start Docker to see containers"))
+          : containers.length
+          ? `<section class="card containers">${[...running, ...containers.filter((c) => !c.running)].map(renderContainer).join("")}</section>`
+          : usageEmpty("No containers", "They show here once you create one")
       }`;
+    return `${showPorts ? portsHtml : ""}${showContainers ? containersHtml : ""}`;
   }
 
   function renderAlertsPage() {
     const visible = state.notifications
       .filter((n) => state.filterAllAlerts || n.category === "slack" || n.category === "chrome")
       .slice(0, 15);
-
     const listHtml = visible.length
-      ? `<div class="list">${visible
+      ? `<div class="cards wide">${visible
           .map(
             (n) => `
-          <div class="alert-item" role="button" tabindex="0" data-action="focus-alert" data-alert-cat="${escapeHtml(n.category)}"
-            title="${escapeHtml(`${n.appName}: ${n.summary}${n.body ? `\n${n.body}` : ""}`)}">
+          <div class="card alert-item" role="button" tabindex="0" data-action="focus-alert" data-alert-cat="${escapeHtml(n.category)}">
             <div class="alert-item-top">
-              <span class="alert-item-app">${escapeHtml(n.appName)}</span>
-              <span class="alert-item-title">${escapeHtml(n.summary)}</span>
-              <span class="alert-item-time num">${fmtTimeShort(n.timestampMs)}</span>
+              <span class="alert-item-app ellipsis">${escapeHtml(n.appName)}</span>
+              <span class="alert-item-title ellipsis" data-tip-clip>${escapeHtml(n.summary)}</span>
+              <span class="alert-item-time">${fmtTimeShort(n.timestampMs)}</span>
             </div>
             ${n.body ? `<div class="alert-item-body">${escapeHtml(n.body)}</div>` : ""}
           </div>`
           )
           .join("")}</div>`
-      : `<div class="empty">No notifications yet<small>Slack and Chrome messages will appear here</small></div>`;
+      : `<div class="empty">${icon("bell")}No notifications yet<small>${state.filterAllAlerts ? "Messages from every app" : "Slack and Chrome messages"} will appear here</small></div>`;
 
-    // Labels never wrap or clip: fitAlertsToolbar() steps down to a short label, then to icons,
-    // and only if even that doesn't fit does the row scroll sideways (scrollbar hidden).
+    const filter = (all, label) =>
+      `<button class="${state.filterAllAlerts === all ? "active" : ""}" data-action="filter" data-all="${all ? 1 : 0}" aria-pressed="${state.filterAllAlerts === all}">${label}</button>`;
     return `
-      <div class="toolbar" id="alerts-toolbar">
-        <div class="segmented" role="group" aria-label="Which notifications to show">
-          <button class="${!state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="0" aria-pressed="${!state.filterAllAlerts}"
-            title="Show Slack and Chrome notifications only" aria-label="Slack and Chrome"><span class="lbl-long">Slack &amp; Chrome</span><span class="lbl-short">Slack+Chrome</span><span class="lbl-icon">${icon("slack")}${icon("chrome")}</span></button>
-          <button class="${state.filterAllAlerts ? "active" : ""}" data-action="filter" data-all="1" aria-pressed="${state.filterAllAlerts}"
-            title="Show notifications from every app">All</button>
-        </div>
-        ${
-          shows("alerts", "controls")
-            ? `<div class="toolbar-right">
-          <button class="ctl ${state.dnd ? "danger" : ""}" data-action="dnd" title="Silence notification flashes" aria-pressed="${state.dnd}">${state.dnd ? "Silenced" : "Focus"}</button>
-          <button class="ctl" data-action="test-glow" title="Send a sample notification">Test</button>
-        </div>`
-            : ""
-        }
+      <div class="toolbar">
+        <div class="segmented" role="group" aria-label="Which notifications to show">${filter(false, "Slack &amp; Chrome")}${filter(true, "All")}</div>
+        ${shows("alerts", "controls") ? dndButton() : ""}
       </div>
-      <div class="alerts-scroll">${listHtml}</div>`;
-  }
-
-  const TOOLBAR_FIT_STEPS = ["fit-short", "fit-icons"];
-
-  function fitAlertsToolbar() {
-    const bar = document.getElementById("alerts-toolbar");
-    if (!bar) return;
-    bar.classList.remove(...TOOLBAR_FIT_STEPS);
-    for (const step of TOOLBAR_FIT_STEPS) {
-      if (bar.scrollWidth <= bar.clientWidth + 1) return;
-      bar.classList.remove(...TOOLBAR_FIT_STEPS);
-      bar.classList.add(step);
-    }
+      ${listHtml}`;
   }
 
   // Custom pages: monitors picked in the settings window. Python formats every value
-  // (monitors.py), so each one renders the same way: head, detail line, bar or sparkline, rows.
+  // (monitors.py), so each one renders the same way: head, detail line, bar or chart, rows.
+  const unitsFailed = (id) => id === "failedunits" && Boolean(state.metrics[id] && state.metrics[id].level);
+
   function renderMonitor(id) {
     const m = state.metrics[id];
-    if (!m) return `<section class="mon"><div class="mon-head"><span class="label">Loading…</span></div></section>`;
+    if (!m) return `<section class="card mon" data-key="${id}"><span class="label">Loading…</span></section>`;
+    const chart = m.spark && m.spark.length > 1;
     const rows = (m.rows || [])
       .map(
-        (r) => `<div class="mon-row" title="${escapeHtml(`${r.label}: ${r.value}`)}"><span class="ellipsis">${escapeHtml(r.label)}</span><span class="num ellipsis ${r.level}">${escapeHtml(r.value)}</span></div>`
+        (r) => `<div class="mon-row"><span class="ellipsis" data-tip-clip>${escapeHtml(r.label)}</span><span class="ellipsis ${r.level}" data-tip-clip>${escapeHtml(r.value)}</span></div>`
       )
       .join("");
     return `
-      <section class="mon ${m.pending ? "is-pending" : ""}">
-        <div class="mon-head">
-          <span class="mon-title ellipsis" title="${escapeHtml(m.title)}">${escapeHtml(m.title)}</span>
-          ${m.value !== null && m.value !== undefined ? `<b class="mon-value num ${m.level}" title="${escapeHtml(m.value)}">${escapeHtml(m.value)}</b>` : ""}
+      <section class="card mon ${m.pending ? "is-pending" : ""} ${chart ? "has-chart" : ""} ${unitsFailed(id) ? "is-alert span" : ""}" data-key="${id}">
+        <div class="card-head">
+          <span class="card-title ellipsis" data-tip-clip>${escapeHtml(m.title)}</span>
+          ${has(m.value) ? `<b class="card-value ellipsis ${m.level}" data-tip-clip>${escapeHtml(m.value)}</b>` : ""}
         </div>
-        ${m.sub ? `<div class="mon-sub" title="${escapeHtml(m.sub)}">${escapeHtml(m.sub)}</div>` : ""}
-        ${m.bar !== null && m.bar !== undefined ? `<div class="bar"><i class="${m.level}" style="width:${Math.max(0, Math.min(100, m.bar))}%"></i></div>` : ""}
-        ${m.spark && m.spark.length > 1 ? `<div class="mon-spark">${renderSparkline(m.spark)}</div>` : ""}
-        ${rows ? `<div class="mon-rows">${rows}</div>` : ""}
+        ${m.sub ? `<div class="mon-sub">${escapeHtml(m.sub)}</div>` : ""}
+        ${has(m.bar) ? progressBar(id, m.bar, m.level) : ""}
+        ${rows ? `<div>${rows}</div>` : ""}
         ${m.note ? `<div class="foot-note ${m.level === "high" ? "warn" : ""}">${escapeHtml(m.note)}</div>` : ""}
+        ${chart ? renderChart(m.spark) : ""}
       </section>`;
   }
 
   function renderMonitorPage() {
-    const page = pageById(state.pageId);
-    if (!page.widgets.length) {
+    const ids = pageById(state.pageId).widgets;
+    if (!ids.length) {
       return `<div class="empty">No monitors on this page yet<small><button class="link-btn" data-action="settings">Open settings</button> to add some from the catalog</small></div>`;
     }
-    return page.widgets.map(renderMonitor).join("");
+    const order = [...ids.filter(unitsFailed), ...ids.filter((id) => !unitsFailed(id))];
+    return `<div class="cards wide">${order.map(renderMonitor).join("")}</div>`;
   }
 
   const PAGE_RENDERERS = {
@@ -1244,30 +1113,6 @@
     dev: renderDevStatusPage,
     alerts: renderAlertsPage,
   };
-
-  // ---------- Theme (light / dark; follows the system until chosen) ----------
-
-  const darkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-
-  function currentTheme() {
-    const saved = localStorage.getItem("hud.theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return darkQuery && darkQuery.matches ? "dark" : "light";
-  }
-
-  function themeTitle() {
-    return currentTheme() === "dark" ? "Switch to light" : "Switch to dark";
-  }
-
-  function applyTheme() {
-    document.documentElement.dataset.theme = currentTheme();
-    const btn = document.getElementById("btn-theme");
-    if (btn) {
-      btn.innerHTML = icon(currentTheme() === "dark" ? "sun" : "moon");
-      btn.title = themeTitle();
-      btn.setAttribute("aria-label", themeTitle());
-    }
-  }
 
   const HEAT_LIMIT_C = 80;
   const HEAT_CLEAR_READINGS = 3;
@@ -1294,34 +1139,23 @@
     }
   }
 
-  // ---------- Height tiers ----------
-  // Extra details carry class "tall" and appear once the window has room for them;
-  // "short-only" bits are their compact stand-ins. Pure CSS swap: no re-render on resize.
-
-  const TALL_MIN_HEIGHT = 330;
-
-  function syncHeightTier() {
-    document.documentElement.classList.toggle("is-tall", window.innerHeight >= TALL_MIN_HEIGHT);
-  }
-
-  // ---------- Compact pages ----------
-  // The window keeps the size the user set. Pages with a fixed amount of content stay compact and
-  // top-aligned (no stretched gaps); System and Shortcuts stretch so the chart and tiles fill the height.
-
-  const COMPACT_PAGES = new Set(["claude", "codex", "antigravity", "media", "dev", "alerts"]);
-
   // ---------- DOM ----------
 
   // Only touch the DOM when the markup actually changed (polls mostly return identical data).
   function setHTML(el, html) {
     if (!el || el.__html === html) return false;
     el.__html = html;
-    el.innerHTML = html;
+    patchHTML(el, html);
     return true;
   }
 
   function mountOuterShell() {
-    root.innerHTML = `<div class="viewport"><div class="hud-shell" id="hud-shell"></div></div>`;
+    root.innerHTML = `
+      <svg class="chart-defs" aria-hidden="true"><defs>
+        <linearGradient id="chart-stroke" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="200" y2="0"><stop class="stop-from" offset="0" /><stop class="stop-to" offset="1" /></linearGradient>
+        <linearGradient id="chart-fill" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="48"><stop class="stop-to" offset="0" stop-opacity="0.32" /><stop class="stop-from" offset="1" stop-opacity="0.02" /></linearGradient>
+      </defs></svg>
+      <div class="viewport"><div class="hud-shell" id="hud-shell"></div></div>`;
     renderShellContent();
   }
 
@@ -1332,31 +1166,26 @@
     if (state.isPill) {
       shell.innerHTML = `
         <div class="pill-bar" id="drag-handle">
-          <span class="status-led" id="pill-led"></span>
+          <span class="dot" id="pill-led"></span>
           <div class="pill-slot" id="pill-slot"></div>
-          <button class="icon-btn" data-action="expand" title="Expand (double-click or P)" aria-label="Expand (double-click or P)">${icon("expand")}</button>
+          <button class="icon-btn" data-action="expand" data-tip="Expand (P)" aria-label="Expand">${icon("expand")}</button>
         </div>`;
     } else {
       shell.innerHTML = `
         <header class="hud-header" id="drag-handle">
           <div class="page-title" id="page-title"></div>
           <div class="header-controls">
-            <button class="icon-btn" id="btn-settings" data-action="settings" title="Settings: pages and monitors" aria-label="Open settings">${icon("sliders")}</button>
-            <button class="icon-btn" id="btn-theme" data-action="theme" aria-label="${themeTitle()}" title="${themeTitle()}">${icon(currentTheme() === "dark" ? "sun" : "moon")}</button>
-            <button class="icon-btn ${state.ghostEnabled ? "active" : ""}" id="btn-ghost" data-action="ghost" title="Ghost mode: collapse and turn see-through when idle" aria-label="Ghost mode: collapse and turn see-through when idle">${icon("ghost")}</button>
-            <button class="icon-btn" id="btn-snap" data-action="snap" aria-label="Move to next corner">${icon("snap")}</button>
-            <button class="icon-btn" data-action="pill" title="Collapse (double-click bar or P)" aria-label="Collapse (double-click bar or P)">${icon("minimize")}</button>
-            <button class="icon-btn close-btn" data-action="close" title="Close" aria-label="Close">${icon("close")}</button>
+            <button class="icon-btn" data-action="settings" data-tip="Settings" aria-label="Settings">${icon("sliders")}</button>
+            <button class="icon-btn" data-action="pill" data-tip="Minimize to a small bar (P)" aria-label="Minimize to a small bar">${icon("minimize")}</button>
+            <button class="icon-btn close-btn" data-action="close" data-tip="Close" aria-label="Close">${icon("close")}</button>
           </div>
         </header>
         <div id="banner-slot"></div>
         <main class="hud-body" id="hud-body"></main>
-        <footer class="hud-footer" title="Scroll here, or drag the page sideways, to switch pages">
-          <div class="page-dots" id="page-dots"></div>
-          <div class="footer-hint">Scroll to switch</div>
-          <div class="resize-grip" id="resize-grip" title="Drag to resize · double-click to toggle size"></div>
+        <footer class="hud-footer">
+          <nav class="page-dots" id="page-dots" aria-label="Pages"></nav>
+          <div class="resize-grip" id="resize-grip"></div>
         </footer>`;
-      updateSnapTitle();
     }
 
     syncShellClasses();
@@ -1365,7 +1194,7 @@
 
   function renderPill() {
     const led = document.getElementById("pill-led");
-    if (led) led.className = `status-led ${state.activeBanner || state.unreadAlerts ? "unread" : ""}`;
+    if (led) led.className = `dot ${state.activeBanner || state.unreadAlerts ? "up" : ""}`;
     const slot = document.getElementById("pill-slot");
     if (!slot) return;
 
@@ -1373,8 +1202,8 @@
       const b = state.activeBanner;
       setHTML(
         slot,
-        `<div class="pill-alert-text" role="button" tabindex="0" data-action="banner" title="${escapeHtml(`${b.appName}: ${b.summary}`)}">
-          <span class="app-tag">${escapeHtml(b.appName)}</span>
+        `<div class="pill-alert-text" role="button" tabindex="0" data-action="banner">
+          <span class="app-tag ellipsis">${escapeHtml(b.appName)}</span>
           <span class="ellipsis">${escapeHtml(b.summary)}${b.body ? ` — ${escapeHtml(b.body)}` : ""}</span>
         </div>`
       );
@@ -1393,7 +1222,7 @@
     };
     setHTML(
       slot,
-      `<div class="pill-metrics num">
+      `<div class="pill-metrics">
         ${state.settings.pill.map((m) => `<span>${PILL_METRICS[m]}<b>${value[m]()}</b></span>`).join("")}
       </div>`
     );
@@ -1410,34 +1239,28 @@
     const custom = isCustom(viewId);
     setHTML(
       document.getElementById("page-title"),
-      `<span class="ellipsis">${escapeHtml(pageTitle(pageById(viewId)))}</span><span class="page-count num">${pageIndex() + 1}/${vis.length}</span>`
+      `<span class="ellipsis" data-tip-clip>${escapeHtml(pageTitle(pageById(viewId)))}</span>`
     );
 
     const b = state.activeBanner;
     setHTML(
       document.getElementById("banner-slot"),
       b
-        ? `<div class="alert-banner" role="button" tabindex="0" data-action="banner" title="${escapeHtml(`Open ${b.appName}: ${b.summary}`)}">
-            <div class="alert-banner-top"><span class="app-tag">${escapeHtml(b.appName)}</span><span class="alert-banner-title">${escapeHtml(b.summary)}</span></div>
-            ${b.body ? `<div class="alert-banner-body">${escapeHtml(b.body)}</div>` : ""}
+        ? `<div class="alert-banner" role="button" tabindex="0" data-action="banner">
+            <div class="alert-banner-top"><span class="app-tag ellipsis">${escapeHtml(b.appName)}</span><span class="alert-banner-title ellipsis">${escapeHtml(b.summary)}</span></div>
+            ${b.body ? `<div class="alert-banner-body ellipsis">${escapeHtml(b.body)}</div>` : ""}
           </div>`
         : ""
     );
 
     const bodyEl = document.getElementById("hud-body");
     if (bodyEl) {
-      const prevScroll = bodyEl.scrollTop;
-      const listEl = bodyEl.querySelector(".alerts-scroll");
-      const prevListScroll = listEl ? listEl.scrollTop : 0;
-      bodyEl.dataset.page = custom ? "custom" : viewId;
-      bodyEl.classList.toggle("is-compact", custom || COMPACT_PAGES.has(viewId));
-      setHTML(bodyEl, custom ? renderMonitorPage() : PAGE_RENDERERS[viewId]());
-      bodyEl.scrollTop = prevScroll;
-      if (viewId === "alerts") {
-        const newList = bodyEl.querySelector(".alerts-scroll");
-        if (newList && newList !== listEl) newList.scrollTop = prevListScroll;
-        fitAlertsToolbar();
+      if (bodyEl.dataset.page !== viewId) {
+        bodyEl.dataset.page = viewId;
+        bodyEl.__html = null;
+        bodyEl.replaceChildren();
       }
+      setHTML(bodyEl, custom ? renderMonitorPage() : PAGE_RENDERERS[viewId]());
     }
 
     setHTML(
@@ -1446,7 +1269,7 @@
         .map((id, idx) => {
           const name = escapeHtml(pageTitle(pageById(id)));
           const current = state.pageId === id;
-          return `<button class="page-dot ${current ? "active" : ""} ${id === "alerts" && state.unreadAlerts ? "has-unread" : ""}" data-action="page" data-page-idx="${idx}" title="${name}" aria-label="${name}"${current ? ' aria-current="page"' : ""}></button>`;
+          return `<button class="page-dot ${current ? "active" : ""} ${id === "alerts" && state.unreadAlerts ? "has-unread" : ""}" data-action="page" data-page-idx="${idx}" data-tip="${name}" aria-label="${name}"${current ? ' aria-current="page"' : ""}></button>`;
         })
         .join("")
     );
@@ -1468,19 +1291,7 @@
     page: (el) => goToPage(Number(el.dataset.pageIdx)),
     expand: () => setPillMode(false),
     pill: () => setPillMode(true),
-    snap: () => cycleDockPreset(),
     close: () => invoke("close_window").catch(() => {}),
-    theme: () => {
-      localStorage.setItem("hud.theme", currentTheme() === "dark" ? "light" : "dark");
-      applyTheme();
-    },
-    ghost: (el) => {
-      state.ghostEnabled = !state.ghostEnabled;
-      localStorage.setItem("hud.ghost", String(state.ghostEnabled));
-      el.classList.toggle("active", state.ghostEnabled);
-      if (state.ghostEnabled) scheduleDim();
-      else wakeWithoutTimer();
-    },
     banner: () => dismissBanner(true),
     settings: () => invoke("open_settings").catch(() => {}),
 
@@ -1528,11 +1339,13 @@
     media: (el) => call("media_action", { action: el.dataset.mediaAct }, "mediaAudio"),
     mic: () => call("toggle_mic_mute", {}, "mediaAudio"),
     "vol-mute": () => call("toggle_output_mute", {}, "mediaAudio"),
-    vol: (el) => call("adjust_volume", { delta: Number(el.dataset.delta) }, "mediaAudio"),
-    sink: () => call("cycle_audio_output", {}, "mediaAudio"),
     "set-sink": (el) => call("set_audio_output", { name: el.dataset.sink }, "mediaAudio"),
 
     "dev-refresh": () => refreshDevStatus(),
+    "toggle-inactive": () => {
+      state.showInactive = !state.showInactive;
+      render();
+    },
     "open-port": (el) => invoke("open_local_port", { port: Number(el.dataset.port) }).catch(() => {}),
     docker: async (el) => {
       const id = el.dataset.dockerId;
@@ -1552,12 +1365,37 @@
       state.filterAllAlerts = el.dataset.all === "1";
       render();
     },
-    "test-glow": () => {
-      state.testToggleFlip = !state.testToggleFlip;
-      invoke("trigger_test_notification", { appKind: state.testToggleFlip ? "slack" : "chrome" }).catch(() => {});
-    },
     "focus-alert": (el) => focusAlertTarget(el.dataset.alertCat || ""),
   };
+
+  function setGhostEnabled(on) {
+    state.ghostEnabled = on;
+    localStorage.setItem("hud.ghost", String(on));
+    if (on) scheduleDim();
+    else wakeWithoutTimer();
+  }
+
+  // Dragging the slider sends at most one change at a time, and always the last one.
+  let volumeBusy = false;
+  async function setVolume(value) {
+    state.volume = { value };
+    render();
+    if (volumeBusy) return;
+    volumeBusy = true;
+    try {
+      let sent;
+      while (state.volume.value !== sent) {
+        sent = state.volume.value;
+        state.mediaAudio = await invoke("set_volume", { percent: sent });
+      }
+    } catch {
+      // the next refresh shows the real volume
+    } finally {
+      volumeBusy = false;
+      state.volume = null;
+      render();
+    }
+  }
 
   // ---------- Polling (page-aware, never overlapping) ----------
 
@@ -1585,7 +1423,7 @@
       state.sys = stats;
       updateHeat(stats.cpuTempC);
       state.cpuHistory.push(stats.cpuPercent);
-      if (state.cpuHistory.length > 28) state.cpuHistory.shift();
+      if (state.cpuHistory.length > CPU_HISTORY) state.cpuHistory.shift();
       if (state.isPill || onPage("system")()) render();
     } catch {
       // ignore
@@ -1656,7 +1494,7 @@
   }
 
   function every(ms, fn) {
-    window.setInterval(fn, ms);
+    window.setInterval(() => document.hidden || fn(), ms);
   }
 
   // ---------- Global Interactions ----------
@@ -1673,6 +1511,17 @@
       }
       const fn = ACTIONS[el.dataset.action];
       if (fn) fn(el);
+    });
+
+    root.addEventListener("input", (e) => {
+      if (e.target.id === "volume") setVolume(Number(e.target.value));
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      document.documentElement.classList.toggle("is-hidden", document.hidden);
+      if (document.hidden) return;
+      refreshSystem();
+      refreshForPage();
     });
 
     root.addEventListener("keydown", (e) => {
@@ -1698,8 +1547,8 @@
     root.addEventListener("dblclick", (e) => {
       if (e.target.closest("#resize-grip")) {
         resizeOrigin = null;
-        const isDefault = state.size.width <= MIN_SIZE.width + 6 && state.size.height <= MIN_SIZE.height + 6;
-        const target = isDefault ? { width: 376, height: 320 } : { ...MIN_SIZE };
+        const isDefault = Math.abs(state.size.width - DEFAULT_SIZE.width) <= 6 && Math.abs(state.size.height - DEFAULT_SIZE.height) <= 6;
+        const target = isDefault ? { ...WIDE_SIZE } : { ...DEFAULT_SIZE };
         state.size = { ...target };
         localStorage.setItem("hud.size", JSON.stringify(state.size));
         invoke("set_size", target).catch(() => {});
@@ -1752,6 +1601,7 @@
 
     window.addEventListener("keydown", (e) => {
       markActivity();
+      if (e.ctrlKey || e.altKey || e.metaKey || (e.target instanceof Element && e.target.closest("input"))) return;
       if (e.key === "ArrowRight") switchPage(1);
       else if (e.key === "ArrowLeft") switchPage(-1);
       else if (e.key.toLowerCase() === "p") togglePill();
@@ -1797,11 +1647,12 @@
       if (codexWanted()) refreshCodex();
     });
 
+    listen("hud:ghost", (on) => setGhostEnabled(Boolean(on)));
+
     listen("hud:dock-changed", (dock) => {
       if (!dock) return;
       state.dock = dock;
       localStorage.setItem("hud.dock", JSON.stringify(dock));
-      updateSnapTitle();
     });
 
     listen("hud:size-changed", (sz) => {
@@ -1821,23 +1672,12 @@
   }
 
   async function init() {
-    applyTheme();
+    localStorage.removeItem("hud.theme");
     setHot(false);
-    syncHeightTier();
-    window.addEventListener("resize", () => {
-      syncHeightTier();
-      fitAlertsToolbar();
-    });
-    if (darkQuery) {
-      const onSystemTheme = () => {
-        if (!localStorage.getItem("hud.theme")) applyTheme();
-      };
-      if (darkQuery.addEventListener) darkQuery.addEventListener("change", onSystemTheme);
-      else if (darkQuery.addListener) darkQuery.addListener(onSystemTheme);
-    }
     ensureVisiblePage();
     mountOuterShell();
     setupGlobalInteractions();
+    setupTooltips();
     const settingsReady = loadSettings();
 
     invoke("check_gnome_bridge")
@@ -1855,7 +1695,6 @@
     scheduleDim();
 
     every(2000, refreshSystem);
-    every(3000, sampleBackdrop); // only does anything while ghosted, with the GNOME bridge
     every(8000, () => onPage("system")() && refreshQuickToggles());
     every(4000, () => onPage("shortcuts")() && refreshRunningApps());
     every(5000, () => onPage("shortcuts")() && refreshShortcuts()); // cheap: re-reads only if the file changed

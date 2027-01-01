@@ -53,10 +53,13 @@ from .notifications import NotificationMonitor  # noqa: E402
 from .system import SystemMonitor, detect_running_apps  # noqa: E402
 
 
-# Initial/minimum size ensures nothing is ever clipped; vertical resize is open up to screen height
-MIN_W = 344
-MIN_H = 244
-MAX_W = 396
+# Sizes must match MIN_SIZE / DEFAULT_SIZE / MAX_WIDTH in ui/app.js
+MIN_W = 304
+MIN_H = 220
+DEFAULT_W = 344
+DEFAULT_H = 388
+MAX_W = 720
+PILL_MAX_W = 396
 DEFAULT_MAX_H = 1200
 PILL_H = 48
 SNAP_MARGIN = 14
@@ -106,18 +109,18 @@ class PerchWindow(Gtk.Window):
         self._is_pill = False
         self._target_pos: Optional[tuple[int, int]] = None  # where a collapse / expand should land
         self._pill_offset: Optional[int] = None  # pill's top, measured from the panel's top
-        self._expanded_w = MIN_W
-        self._expanded_h = MIN_H
-        self._cur_w = MIN_W
-        self._cur_h = MIN_H
+        self._expanded_w = DEFAULT_W
+        self._expanded_h = DEFAULT_H
+        self._cur_w = DEFAULT_W
+        self._cur_h = DEFAULT_H
         self._dock = {"edge": "right", "xRatio": 1.0, "yRatio": 0.0}
         self._programmatic_move = True
         self._snap_timer_id: Optional[int] = None
         self._last_pos: Optional[tuple[int, int]] = None
 
         self._apply_expanded_geometry_hints()
-        self.set_default_size(MIN_W, MIN_H)
-        self.resize(MIN_W, MIN_H)
+        self.set_default_size(DEFAULT_W, DEFAULT_H)
+        self.resize(DEFAULT_W, DEFAULT_H)
 
         # Persistent WebKit storage (keeps localStorage dock/size/ghost/profile settings)
         data_dir = Path.home() / ".local/share/perch/webdata"
@@ -131,7 +134,7 @@ class PerchWindow(Gtk.Window):
             base_cache_directory=str(cache_dir),
         )
         web_ctx = WebKit2.WebContext.new_with_website_data_manager(data_mgr)
-        self._web_ctx = web_ctx  # shared with the settings window (same localStorage: theme)
+        self._web_ctx = web_ctx  # shared with the settings window (same localStorage)
         self._settings_win: Optional["SettingsWindow"] = None
         self._mon = monitors.Monitors()
 
@@ -281,6 +284,23 @@ class PerchWindow(Gtk.Window):
         if cmd == "close_window":
             win.destroy()
             return
+        if cmd == "set_ghost":
+            self._emit_event("hud:ghost", bool(args.get("on")))
+            self._reply_js(req_id, True, None, win.webview)
+            return
+        if cmd == "dock_window":
+            dock = self._apply_dock(
+                str(args.get("edge", "right")),
+                float(args.get("xRatio", 1.0)),
+                float(args.get("yRatio", 0.0)),
+            )
+            self._emit_event("hud:dock-changed", dock)
+            self._reply_js(req_id, True, dock, win.webview)
+            return
+        if cmd == "trigger_test_notification":
+            self._emit_test_notification(str(args.get("appKind", "slack")))
+            self._reply_js(req_id, True, None, win.webview)
+            return
         if cmd not in SETTINGS_WINDOW_CMDS:
             if req_id:
                 self._reply_js(req_id, False, f"Not available here: {cmd}", win.webview)
@@ -288,6 +308,9 @@ class PerchWindow(Gtk.Window):
         threading.Thread(
             target=self._handle_async_cmd, args=(req_id, cmd, args, win.webview), daemon=True
         ).start()
+
+    def _emit_test_notification(self, app_kind: str) -> None:
+        self._emit_event("hud:notification", self._notif_monitor.create_test_notification(app_kind))
 
     # ---------- Change watchers ----------
 
@@ -572,8 +595,9 @@ class PerchWindow(Gtk.Window):
             at_bottom = self._dock["edge"] == "bottom" or self._dock["yRatio"] >= 0.99
             offset = self._expanded_h - PILL_H if at_bottom else 0
         offset = int(_clamp(offset, 0, self._expanded_h - PILL_H))
+        old_w = self._cur_w
         if is_pill:
-            self._cur_w = self._expanded_w
+            self._cur_w = min(self._expanded_w, PILL_MAX_W)
             self._cur_h = PILL_H
             self._apply_pill_geometry_hints(self._cur_w)
             self.resize(self._cur_w, PILL_H)
@@ -583,6 +607,11 @@ class PerchWindow(Gtk.Window):
             self._apply_expanded_geometry_hints()
             self.resize(self._cur_w, self._cur_h)
 
+        if self._cur_w != old_w:
+            # A wide panel collapses to a narrower pill: keep the docked side where it was.
+            min_x = wa.x + SNAP_MARGIN
+            max_x = max(min_x, wa.x + wa.width - self._cur_w - SNAP_MARGIN)
+            x = int(round(min_x + (max_x - min_x) * self._dock["xRatio"]))
         max_y = max(min_y, wa.y + wa.height - self._cur_h - SNAP_MARGIN)
         new_y = int(_clamp(y + offset if is_pill else y - offset, min_y, max_y))
         # Near the bottom of the screen the panel opens upwards: remember where the pill was in it.
@@ -628,7 +657,7 @@ class PerchWindow(Gtk.Window):
             return
         if cmd == "set_size":
             res = self._set_expanded_size(
-                int(args.get("width", MIN_W)), int(args.get("height", MIN_H))
+                int(args.get("width", DEFAULT_W)), int(args.get("height", DEFAULT_H))
             )
             if req_id:
                 self._reply_js(req_id, True, res)
@@ -660,13 +689,6 @@ class PerchWindow(Gtk.Window):
             if req_id:
                 self._reply_js(req_id, True, None)
             return
-        if cmd == "trigger_test_notification":
-            ev = self._notif_monitor.create_test_notification(str(args.get("appKind", "slack")))
-            self._emit_event("hud:notification", ev)
-            if req_id:
-                self._reply_js(req_id, True, None)
-            return
-
         # Background worker thread for I/O / subprocess commands
         threading.Thread(
             target=self._handle_async_cmd, args=(req_id, cmd, args), daemon=True
@@ -708,8 +730,6 @@ class PerchWindow(Gtk.Window):
                     self._emit_event("hud:settings", res["settings"])  # apply live in the HUD
             elif cmd == "focus_or_launch_app":
                 res = apps.focus_or_launch(str(args.get("appId", "")))
-            elif cmd == "get_backdrop":
-                res = apps.sample_backdrop()
             elif cmd == "check_gnome_bridge":
                 res = apps.is_gnome_bridge_active()
             elif cmd == "install_gnome_bridge":
@@ -727,10 +747,8 @@ class PerchWindow(Gtk.Window):
                 res = media.toggle_mic_mute()
             elif cmd == "toggle_output_mute":
                 res = media.toggle_output_mute()
-            elif cmd == "adjust_volume":
-                res = media.adjust_output_volume(int(args.get("delta", 5)))
-            elif cmd == "cycle_audio_output":
-                res = media.cycle_audio_output()
+            elif cmd == "set_volume":
+                res = media.set_output_volume(int(args.get("percent", 0)))
             elif cmd == "set_audio_output":
                 res = media.set_audio_output(str(args.get("name", "")))
             elif cmd == "get_dev_status":
